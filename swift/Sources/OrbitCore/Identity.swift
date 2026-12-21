@@ -7,7 +7,7 @@ import Foundation
 public enum Identity {
     public static let name = "orbit"
     public static let bundleID = "dev.orbit"
-    public static let version = "0.1.2"
+    public static let version = "0.1.3"
 
     /// Environment variables orbit sets in every session.
     public enum Environment {
