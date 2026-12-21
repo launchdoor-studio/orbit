@@ -10,7 +10,7 @@ public struct Workspace: Codable, Equatable, Sendable {
     public var windows: [WindowLayout] = []
     public init(windows: [WindowLayout] = []) { self.windows = windows }
 
-    public var sessionIDs: [String] { windows.flatMap { $0.tabs.map(\.session) } }
+    public var sessionIDs: [String] { windows.flatMap { $0.tabs.flatMap(\.tree.sessions) } }
 }
 
 public struct WindowLayout: Codable, Equatable, Sendable {
@@ -25,13 +25,23 @@ public struct WindowLayout: Codable, Equatable, Sendable {
 }
 
 public struct TabLayout: Codable, Equatable, Sendable {
+    /// The focused pane's session (the only one, without splits).
     public var session: String
     public var workingDirectory: String?
     public var title: String?
-    public init(session: String, workingDirectory: String?, title: String?) {
+    /// The tab's panes, when it is split.
+    public var panes: PaneTree?
+    public init(session: String, workingDirectory: String?, title: String?, panes: PaneTree? = nil) {
         self.session = session
         self.workingDirectory = workingDirectory
         self.title = title
+        self.panes = panes
+    }
+
+    /// The panes to open: the saved split, or the one pane.
+    public var tree: PaneTree {
+        if let panes, panes.pane(session) != nil { return panes }
+        return .pane(.init(session: session, workingDirectory: workingDirectory, title: title))
     }
 }
 

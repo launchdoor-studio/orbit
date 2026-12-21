@@ -52,6 +52,7 @@ public final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuItemValidati
 
     private var current: TerminalWindowController? {
         controllers.first { $0.window === NSApp.keyWindow } ?? controllers.first { $0.window?.isMainWindow == true }
+            ?? controllers.first
     }
 
     @objc func newTab(_ sender: Any?) {
@@ -93,15 +94,43 @@ public final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuItemValidati
             self?.controllers.removeAll { $0 === closed }
             self?.scheduleSave()
         }
-        for tab in tabs { controller.addTab(tab, select: false, at: controller.terminals.count) }
-        guard !controller.terminals.isEmpty else { return nil }
+        for tab in tabs { controller.addTab(tab, select: false, at: controller.tabs.count) }
+        guard !controller.tabs.isEmpty else { return nil }
         controller.selectTab(at: selected)
         controllers.append(controller)
         return controller
     }
 
+    /// ⌘W, as in iTerm2: the focused pane, then the tab, then the window.
+    @objc func closePane(_ sender: Any?) {
+        if let current { current.closeFocusedPane() } else { NSApp.keyWindow?.performClose(sender) }
+    }
+
     @objc func closeTab(_ sender: Any?) {
-        if let current { current.closeSelectedTab() } else { NSApp.keyWindow?.performClose(sender) }
+        guard let current, let id = current.strip.selected else { return }
+        current.closeTab(id)
+    }
+
+    // MARK: Panes
+
+    @objc func splitSideBySide(_ sender: Any?) { current?.split(.row) }
+    @objc func splitStacked(_ sender: Any?) { current?.split(.column) }
+    @objc func selectPaneInDirection(_ sender: NSMenuItem) {
+        guard let direction = Self.direction(sender.tag) else { return }
+        current?.selectedTab?.focusPane(toward: direction)
+    }
+    @objc func nextPane(_ sender: Any?) { current?.selectedTab?.focusPane(offset: 1) }
+    @objc func previousPane(_ sender: Any?) { current?.selectedTab?.focusPane(offset: -1) }
+    @objc func toggleZoom(_ sender: Any?) { current?.selectedTab?.toggleZoom() }
+    @objc func moveDivider(_ sender: NSMenuItem) {
+        guard let direction = Self.direction(sender.tag) else { return }
+        current?.selectedTab?.moveDivider(toward: direction)
+    }
+    @objc func equalizePanes(_ sender: Any?) { current?.selectedTab?.equalize() }
+
+    private static func direction(_ tag: Int) -> PaneTree.Direction? {
+        [PaneTree.Direction.left, .right, .up, .down].indices.contains(tag)
+            ? [PaneTree.Direction.left, .right, .up, .down][tag] : nil
     }
 
     @objc func closeWindow(_ sender: Any?) {
@@ -137,13 +166,19 @@ public final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuItemValidati
             return settings.tabPlacement != .top
         case #selector(nextTab(_:)), #selector(previousTab(_:)), #selector(selectNumberedTab(_:)):
             return (current?.strip.items.count ?? 0) > 1
+        case #selector(selectPaneInDirection(_:)), #selector(nextPane(_:)), #selector(previousPane(_:)),
+             #selector(moveDivider(_:)), #selector(equalizePanes(_:)):
+            return current?.selectedTab?.isSplit ?? false
+        case #selector(toggleZoom(_:)):
+            item.state = current?.selectedTab?.zoomed == true ? .on : .off
+            return current?.selectedTab?.isSplit ?? false
         default:
             return true
         }
     }
 
     @objc func quitAndEndAllSessions(_ sender: Any?) {
-        let ids = controllers.flatMap { $0.terminals.map(\.sessionID) }
+        let ids = controllers.flatMap(\.sessions)
         saveWorkspace()
         terminating = true
         controllers.forEach { $0.isTerminating = true }
@@ -214,6 +249,11 @@ public final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuItemValidati
         return !controllers.isEmpty
     }
 
+    @objc func showSettings(_ sender: Any?) {
+        PreferencesWindowController.shared.showWindow(sender)
+        PreferencesWindowController.shared.window?.makeKeyAndOrderFront(sender)
+    }
+
     @objc func showAbout(_ sender: Any?) {
         var options: [NSApplication.AboutPanelOptionKey: Any] = [
             .applicationName: Identity.name,
@@ -230,6 +270,8 @@ public final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuItemValidati
         let app = NSMenu(title: name)
         app.addItem(withTitle: "About \(name)", action: #selector(showAbout(_:)), keyEquivalent: "")
         app.addItem(.separator())
+        app.addItem(withTitle: "Settings…", action: #selector(showSettings(_:)), keyEquivalent: ",")
+        app.addItem(.separator())
         app.addItem(withTitle: "Hide \(name)", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         let hideOthers = app.addItem(
             withTitle: "Hide Others", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
@@ -244,9 +286,36 @@ public final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuItemValidati
         file.addItem(withTitle: "New Window", action: #selector(newWindow(_:)), keyEquivalent: "n")
         file.addItem(withTitle: "New Tab", action: #selector(newTab(_:)), keyEquivalent: "t")
         file.addItem(.separator())
-        file.addItem(withTitle: "Close Tab", action: #selector(closeTab(_:)), keyEquivalent: "w")
-        let closeWindow = file.addItem(withTitle: "Close Window", action: #selector(closeWindow(_:)), keyEquivalent: "w")
-        closeWindow.keyEquivalentModifierMask = [.command, .shift]
+        file.addItem(withTitle: "Close", action: #selector(closePane(_:)), keyEquivalent: "w")
+        file.addItem(withTitle: "Close Tab", action: #selector(closeTab(_:)), keyEquivalent: "")
+        file.addItem(withTitle: "Close Window", action: #selector(closeWindow(_:)), keyEquivalent: "W")
+
+        let shell = NSMenu(title: "Shell")
+        shell.addItem(withTitle: "Split Side by Side", action: #selector(splitSideBySide(_:)), keyEquivalent: "d")
+        // Shifted shortcuts are written as the shifted character.
+        shell.addItem(withTitle: "Split Top and Bottom", action: #selector(splitStacked(_:)), keyEquivalent: "D")
+        shell.addItem(.separator())
+        let arrows: [(String, String)] = [("Left", "\u{F702}"), ("Right", "\u{F703}"), ("Above", "\u{F700}"), ("Below", "\u{F701}")]
+        for (index, (name, key)) in arrows.enumerated() {
+            let item = shell.addItem(withTitle: "Select Pane \(name)", action: #selector(selectPaneInDirection(_:)), keyEquivalent: key)
+            item.keyEquivalentModifierMask = [.command, .option]
+            item.tag = index
+        }
+        shell.addItem(withTitle: "Next Pane", action: #selector(nextPane(_:)), keyEquivalent: "]")
+        shell.addItem(withTitle: "Previous Pane", action: #selector(previousPane(_:)), keyEquivalent: "[")
+        shell.addItem(.separator())
+        let zoom = shell.addItem(withTitle: "Maximize Pane", action: #selector(toggleZoom(_:)), keyEquivalent: "\r")
+        zoom.keyEquivalentModifierMask = [.command, .shift]
+        let resize = NSMenu(title: "Move Divider")
+        let moves: [(String, String)] = [("Left", "\u{F702}"), ("Right", "\u{F703}"), ("Up", "\u{F700}"), ("Down", "\u{F701}")]
+        for (index, (name, key)) in moves.enumerated() {
+            let item = resize.addItem(withTitle: "Move Divider \(name)", action: #selector(moveDivider(_:)), keyEquivalent: key)
+            item.keyEquivalentModifierMask = [.command, .control]
+            item.tag = index
+        }
+        shell.addItem(withTitle: "Move Divider", action: nil, keyEquivalent: "").submenu = resize
+        let equal = shell.addItem(withTitle: "Make Panes Equal", action: #selector(equalizePanes(_:)), keyEquivalent: "=")
+        equal.keyEquivalentModifierMask = [.command, .control]
 
         let edit = NSMenu(title: "Edit")
         edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
@@ -273,10 +342,8 @@ public final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuItemValidati
         window.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
         window.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
         window.addItem(.separator())
-        let next = window.addItem(withTitle: "Show Next Tab", action: #selector(nextTab(_:)), keyEquivalent: "]")
-        next.keyEquivalentModifierMask = [.command, .shift]
-        let previous = window.addItem(withTitle: "Show Previous Tab", action: #selector(previousTab(_:)), keyEquivalent: "[")
-        previous.keyEquivalentModifierMask = [.command, .shift]
+        window.addItem(withTitle: "Show Next Tab", action: #selector(nextTab(_:)), keyEquivalent: "}")
+        window.addItem(withTitle: "Show Previous Tab", action: #selector(previousTab(_:)), keyEquivalent: "{")
         let controlTab = window.addItem(withTitle: "Next Tab", action: #selector(nextTab(_:)), keyEquivalent: "\t")
         controlTab.keyEquivalentModifierMask = [.control]
         controlTab.isAlternate = false
@@ -293,7 +360,7 @@ public final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuItemValidati
         }
         NSApp.windowsMenu = window
 
-        for submenu in [app, file, edit, view, window] {
+        for submenu in [app, file, edit, shell, view, window] {
             main.addItem(withTitle: submenu.title, action: nil, keyEquivalent: "").submenu = submenu
         }
         return main

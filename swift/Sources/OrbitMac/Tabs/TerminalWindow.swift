@@ -1,14 +1,14 @@
 import AppKit
+import GhosttyKit
 import OrbitCore
 import SwiftUI
 
 /// A window and its tabs. orbit draws its own tabs (AppKit's can't go down
-/// a side or be styled), so a window holds every tab's terminal and shows
-/// the selected one.
+/// a side or be styled), so a window holds every tab's panes and shows the
+/// selected tab.
 @MainActor
 final class TerminalWindowController: NSWindowController, NSWindowDelegate {
     let strip = TabStrip()
-    private(set) var terminals: [TerminalView] = []
     private let content: WindowContentView
     /// Called when tabs change in a way the saved layout should follow.
     var onChange: () -> Void = {}
@@ -51,25 +51,27 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    var selectedTerminal: TerminalView? { terminals.first { $0.sessionID == strip.selected } }
+    private(set) var tabs: [TerminalTab] = []
+    var selectedTab: TerminalTab? { tabs.first { $0.id == strip.selected } }
+    var selectedTerminal: TerminalView? { selectedTab?.focusedView }
+    /// Every session in the window, for ending them all.
+    var sessions: [String] { tabs.flatMap(\.sessions) }
 
     // MARK: Tabs
 
-    /// Adds a tab for `layout`'s session, after the selected one.
+    /// Adds a tab for `layout`'s panes, after the selected tab.
     @discardableResult
     func addTab(_ layout: TabLayout, select: Bool = true, at index: Int? = nil) -> Bool {
-        guard let engine = TerminalEngine.shared,
-              let terminal = TerminalView(engine: engine, sessionID: layout.session,
-                                          workingDirectory: layout.workingDirectory)
-        else { return false }
-        let id = layout.session
-        terminal.onTitleChange = { [weak self] title in self?.retitle(id, title) }
-        terminal.onWorkingDirectoryChange = { [weak self] _ in self?.onChange() }
-        terminal.onExit = { [weak self] in self?.closeTab(id, sessionEnded: true) }
-        let position = index ?? terminals.firstIndex { $0.sessionID == strip.selected }.map { $0 + 1 } ?? terminals.count
-        terminals.insert(terminal, at: position)
-        strip.items.insert(TabStrip.Item(id: id, title: layout.title ?? ""), at: position)
-        content.add(terminal)
+        guard let tab = TerminalTab(layout) else { return false }
+        let id = tab.id
+        tab.onTitle = { [weak self] in self?.retitle(id) }
+        tab.onChange = { [weak self] in self?.onChange() }
+        tab.onPaneExit = { [weak self] session in self?.closePane(session, in: id, sessionEnded: true) }
+        tab.container.palette = strip.palette
+        let position = index ?? tabs.firstIndex { $0.id == strip.selected }.map { $0 + 1 } ?? tabs.count
+        tabs.insert(tab, at: position)
+        strip.items.insert(TabStrip.Item(id: id, title: tab.title), at: position)
+        content.add(tab.container)
         if select || strip.selected == nil { self.select(id) }
         onChange()
         return true
@@ -81,11 +83,11 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func select(_ id: String) {
-        guard terminals.contains(where: { $0.sessionID == id }) else { return }
+        guard let tab = tabs.first(where: { $0.id == id }) else { return }
         strip.selected = id
-        for terminal in terminals { terminal.isHidden = terminal.sessionID != id }
-        if let terminal = selectedTerminal { window?.makeFirstResponder(terminal) }
-        window?.title = strip.selectedTitle.isEmpty ? Identity.name : strip.selectedTitle
+        for other in tabs { other.container.isHidden = other.id != id }
+        if let view = tab.focusedView { window?.makeFirstResponder(view) }
+        window?.title = tab.title.isEmpty ? Identity.name : tab.title
         onChange()
     }
 
@@ -100,18 +102,15 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate {
         selectTab(at: (current + offset + strip.items.count) % strip.items.count)
     }
 
-    func closeSelectedTab() {
-        if let id = strip.selected { closeTab(id) }
-    }
-
-    /// Closes a tab, ending its session. The window goes with its last tab.
+    /// Closes a tab and every pane in it, ending their sessions. The window
+    /// goes with its last tab.
     func closeTab(_ id: String, sessionEnded: Bool = false) {
-        guard let index = terminals.firstIndex(where: { $0.sessionID == id }) else { return }
-        let terminal = terminals.remove(at: index)
+        guard let index = tabs.firstIndex(where: { $0.id == id }) else { return }
+        let tab = tabs.remove(at: index)
         strip.items.removeAll { $0.id == id }
-        terminal.removeFromSuperview()
-        if !sessionEnded { onSessionsEnded([id]) }
-        if terminals.isEmpty {
+        tab.container.removeFromSuperview()
+        if !sessionEnded { onSessionsEnded(tab.sessions) }
+        if tabs.isEmpty {
             window?.close()
             return
         }
@@ -127,16 +126,33 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate {
               let to = strip.items.firstIndex(where: { $0.id == target }) else { return }
         let item = strip.items.remove(at: from)
         strip.items.insert(item, at: to)
-        let terminal = terminals.remove(at: from)
-        terminals.insert(terminal, at: to)
+        let tab = tabs.remove(at: from)
+        tabs.insert(tab, at: to)
         onChange()
     }
 
-    private func retitle(_ id: String, _ title: String) {
-        guard let index = strip.items.firstIndex(where: { $0.id == id }) else { return }
-        strip.items[index].title = title
-        if id == strip.selected { window?.title = title }
-        onChange()
+    private func retitle(_ id: String) {
+        guard let tab = tabs.first(where: { $0.id == id }),
+              let index = strip.items.firstIndex(where: { $0.id == id }) else { return }
+        strip.items[index].title = tab.title
+        if id == strip.selected { window?.title = tab.title.isEmpty ? Identity.name : tab.title }
+    }
+
+    // MARK: Panes
+
+    func split(_ axis: PaneTree.Axis) { selectedTab?.split(axis) }
+
+    /// ⌘W: the focused pane, or the tab when it has only one.
+    func closeFocusedPane() {
+        guard let tab = selectedTab else { return }
+        closePane(tab.focused, in: tab.id)
+    }
+
+    private func closePane(_ session: String, in tabID: String, sessionEnded: Bool = false) {
+        guard let tab = tabs.first(where: { $0.id == tabID }) else { return }
+        guard tab.isSplit else { return closeTab(tabID, sessionEnded: sessionEnded) }
+        if !sessionEnded { onSessionsEnded([session]) }
+        _ = tab.remove(session)
     }
 
     // MARK: Look
@@ -145,32 +161,44 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate {
         strip.palette = settings.palette
         strip.placement = settings.tabPlacement
         strip.collapsed = settings.sidebarCollapsed
-        window?.backgroundColor = settings.palette.groundColor
+        strip.opacity = settings.opacity
+        applyTransparency(settings)
+        for tab in tabs { tab.container.palette = settings.palette }
         content.sidebarWidth = settings.sidebarWidth
         content.needsLayout = true
+    }
+
+    /// Below full opacity the window lets the desktop through, blurred if
+    /// asked: libghostty draws the terminal see-through, the window must
+    /// not paint over it.
+    private func applyTransparency(_ settings: OrbitCore.Settings) {
+        guard let window else { return }
+        if settings.opacity < 1 {
+            window.isOpaque = false
+            window.backgroundColor = NSColor.white.withAlphaComponent(0.001)
+            if let app = TerminalEngine.shared?.app {
+                ghostty_set_window_background_blur(app, Unmanaged.passUnretained(window).toOpaque())
+            }
+        } else {
+            window.isOpaque = true
+            window.backgroundColor = settings.palette.groundColor
+        }
     }
 
     // MARK: Saving
 
     var layout: WindowLayout {
         let frame = window?.frame ?? .zero
-        let tabs = terminals.map { terminal in
-            TabLayout(session: terminal.sessionID, workingDirectory: terminal.workingDirectory,
-                      title: strip.items.first { $0.id == terminal.sessionID }?.title)
-        }
         return WindowLayout(
             frame: Frame(x: frame.minX, y: frame.minY, width: frame.width, height: frame.height),
-            tabs: tabs, selectedTab: terminals.firstIndex { $0.sessionID == strip.selected } ?? 0)
+            tabs: tabs.map(\.layout), selectedTab: tabs.firstIndex { $0.id == strip.selected } ?? 0)
     }
 
     // MARK: Window
 
     /// Closing a window ends its tabs' sessions. Quitting doesn't.
     func windowWillClose(_ notification: Notification) {
-        if !isTerminating {
-            let ids = terminals.map(\.sessionID)
-            if !ids.isEmpty { onSessionsEnded(ids) }
-        }
+        if !isTerminating, !sessions.isEmpty { onSessionsEnded(sessions) }
         onClose(self)
     }
 
@@ -219,10 +247,10 @@ final class WindowContentView: NSView {
 
     override var isFlipped: Bool { true }
 
-    func add(_ terminal: TerminalView) {
-        terminals.addSubview(terminal)
-        terminal.frame = terminals.bounds
-        terminal.autoresizingMask = [.width, .height]
+    func add(_ container: PaneContainerView) {
+        terminals.addSubview(container)
+        container.frame = terminals.bounds
+        container.autoresizingMask = [.width, .height]
     }
 
     private func observeStrip() {

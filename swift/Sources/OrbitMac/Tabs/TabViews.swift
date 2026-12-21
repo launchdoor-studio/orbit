@@ -21,6 +21,8 @@ final class TabStrip {
     var trafficLightInset: CGFloat = 84
     /// The title bar's height: the top tab bar's, and the side list's top row.
     var barHeight: CGFloat = 38
+    /// The window's opacity; the tabs' backgrounds follow it.
+    var opacity: Double = 1
 
     @ObservationIgnored var select: (String) -> Void = { _ in }
     @ObservationIgnored var close: (String) -> Void = { _ in }
@@ -202,7 +204,7 @@ struct TopTabBar: View {
         .padding(.leading, strip.trafficLightInset)
         .padding(.trailing, 8)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-        .background(look.chrome)
+        .background(look.chrome.opacity(strip.opacity))
         .animation(.spring(duration: 0.22), value: strip.items)
     }
 }
@@ -237,7 +239,7 @@ struct SideTabList: View {
             .scrollIndicators(.never)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(look.chrome)
+        .background(look.chrome.opacity(strip.opacity))
         .animation(.spring(duration: 0.22), value: strip.items)
     }
 }
@@ -270,7 +272,7 @@ struct TerminalHeader: View {
         .padding(.leading, leadingInset)
         .padding(.trailing, 8)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(look.ground)
+        .background(look.ground.opacity(strip.opacity))
     }
 
     /// Clear of the traffic lights when they sit over this row.

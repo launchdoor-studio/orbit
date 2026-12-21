@@ -24,8 +24,10 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient {
 
     var onTitleChange: ((String) -> Void)?
     var onWorkingDirectoryChange: ((String) -> Void)?
-    /// The shell ended: its tab should close.
+    /// The shell ended: its pane should close.
     var onExit: (() -> Void)?
+    /// The terminal took keyboard focus (a click, or orbit moving it).
+    var onFocus: (() -> Void)?
 
     /// The surface runs `Orbit attach` (set once in the terminal config),
     /// which reads the session id from `ORBIT_SESSION` and starts a new
@@ -97,6 +99,7 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient {
 
     override func becomeFirstResponder() -> Bool {
         if let surface { ghostty_surface_set_focus(surface, true) }
+        onFocus?()
         return true
     }
 
@@ -114,7 +117,7 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient {
            let surface {
             ghostty_surface_set_display_id(surface, id.uint32Value)
         }
-        window.makeFirstResponder(self)
+        // Focus is the window's call: with split panes, only one gets it.
     }
 
     override func setFrameSize(_ newSize: NSSize) {
