@@ -5,10 +5,15 @@
 #   scripts/bundle-orbit.sh                    # release build, ad-hoc signed
 #   scripts/bundle-orbit.sh --debug            # debug build
 #   scripts/bundle-orbit.sh --sign "identity"  # sign with a specific identity
+#   scripts/bundle-orbit.sh --sign auto        # the keychain's Developer ID
+#   scripts/bundle-orbit.sh --notarize         # Developer ID, notarized and
+#                                              # stapled, plus a zip to ship
 #   scripts/bundle-orbit.sh --open             # also launch it
 #   scripts/bundle-orbit.sh --out DIR          # write DIR/Orbit.app instead
 #
-# Developer ID signing, notarization and Sparkle come in milestone 6.
+# Everyday builds are ad-hoc signed: quick, and fine on this Mac. Other Macs
+# need the notarized Developer ID build, which runs without a warning.
+# Notarization goes through the App Store Connect key `asc` already holds.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -16,6 +21,7 @@ package="$root/swift"
 configuration="release"
 identity="-"
 open_app=false
+notarize=false
 out=""
 
 while [ $# -gt 0 ]; do
@@ -23,6 +29,7 @@ while [ $# -gt 0 ]; do
     --debug) configuration="debug" ;;
     --sign) identity="$2"; shift ;;
     --open) open_app=true ;;
+    --notarize) notarize=true ;;
     --out) out="$2"; shift ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
@@ -119,6 +126,39 @@ cat > "$app/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
-codesign --force --deep --sign "$identity" "$app" >/dev/null
+if $notarize && [ "$identity" = "-" ]; then identity="auto"; fi
+if [ "$identity" = "auto" ]; then
+  identity="$(security find-identity -v -p codesigning | sed -n 's/.*"\(Developer ID Application:.*\)".*/\1/p' | head -1)"
+  if [ -z "$identity" ]; then
+    echo "no Developer ID Application certificate in the keychain" >&2
+    exit 1
+  fi
+fi
+if [ "$identity" = "-" ]; then
+  codesign --force --sign - "$app" >/dev/null
+else
+  # The hardened runtime is what notarization requires; orbit needs none of
+  # the exceptions it turns off. The secure timestamp keeps the signature
+  # valid after the certificate expires.
+  codesign --force --options runtime --timestamp --sign "$identity" "$app"
+  codesign --verify --strict --verbose=2 "$app"
+  echo "signed with: $identity"
+fi
+
+if $notarize; then
+  dist="$package/.build/dist"
+  mkdir -p "$dist"
+  zip="$dist/Orbit-$version.zip"
+  rm -f "$zip"
+  ditto -c -k --keepParent "$app" "$zip"
+  asc notarization submit --file "$zip" --wait --output table
+  # Stapling fails unless Apple accepted the submission, so this is also the
+  # check that it did. The shipped zip is made again, with the ticket in it.
+  xcrun stapler staple "$app"
+  spctl --assess --type execute --verbose=2 "$app"
+  rm -f "$zip"
+  ditto -c -k --keepParent "$app" "$zip"
+  echo "$zip"
+fi
 echo "$app"
 if $open_app; then open "$app"; fi

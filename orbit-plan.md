@@ -44,7 +44,7 @@ Status (2026-12-21): milestones 1, 2 and 3 are done (tabs on top, left or right,
 2. Core: PTY, the session service, keys, mouse, hyperlinks, image paste, themes.
 3. Rex-style tabs: the tab bar's look.
 4. The iTerm2 look: splits, Preferences, status bar, hotkey window, profiles, plus every animation and confirmation sheet.
-5. Ship it: signing, notarization, Sparkle updates, and migration of the Rust app's sessions and settings from botttle's paths. Update the README, `site/`, the botttle.dev homepage link and the launchdoor.studio product and nav entries to orbit.
+5. Ship it: signing and notarization (done: `scripts/bundle-orbit.sh --notarize`), Sparkle updates (skipped for now, 2026-12-21), and migration of the Rust app's sessions and settings from botttle's paths. Update the README, `site/`, the botttle.dev homepage link and the launchdoor.studio product and nav entries to orbit.
 6. Later: Windows and Linux front ends on top of `OrbitCore`, then remote servers.
 
 ## Risks and checks
