@@ -13,6 +13,8 @@ public enum SessionMessage: Equatable, Sendable {
     case resize(TerminalSize)
     case terminate(ids: [String])
     case list
+    /// What each session is running in front of its shell, if anything.
+    case foreground(ids: [String])
 
     // From the service
     case welcome(version: UInt32)
@@ -21,6 +23,8 @@ public enum SessionMessage: Equatable, Sendable {
     case replayDone
     case exited(code: Int32)
     case sessions([SessionInfo])
+    /// Session id to program name, for those running one.
+    case running([String: String])
     case ok
     case error(String)
 
@@ -75,8 +79,8 @@ public struct SessionInfo: Codable, Equatable, Sendable {
 
 extension SessionMessage {
     private enum Kind: UInt8 {
-        case hello = 1, attach, input, resize, terminate, list
-        case welcome = 64, attached, output, replayDone, exited, sessions, ok, error
+        case hello = 1, attach, input, resize, terminate, list, foreground
+        case welcome = 64, attached, output, replayDone, exited, sessions, ok, error, running
     }
 
     public func encoded() -> Data {
@@ -90,6 +94,8 @@ extension SessionMessage {
         case let .resize(size): kind = .resize; payload = (try? json.encode(size)) ?? Data()
         case let .terminate(ids): kind = .terminate; payload = (try? json.encode(ids)) ?? Data()
         case .list: kind = .list; payload = Data()
+        case let .foreground(ids): kind = .foreground; payload = (try? json.encode(ids)) ?? Data()
+        case let .running(names): kind = .running; payload = (try? json.encode(names)) ?? Data()
         case let .welcome(version): kind = .welcome; payload = Self.number(version)
         case let .attached(reply): kind = .attached; payload = (try? json.encode(reply)) ?? Data()
         case let .output(bytes): kind = .output; payload = bytes
@@ -118,6 +124,8 @@ extension SessionMessage {
             case .resize: return .resize(try json.decode(TerminalSize.self, from: payload))
             case .terminate: return .terminate(ids: try json.decode([String].self, from: payload))
             case .list: return .list
+            case .foreground: return .foreground(ids: try json.decode([String].self, from: payload))
+            case .running: return .running(try json.decode([String: String].self, from: payload))
             case .welcome: return .welcome(version: try number(payload))
             case .attached: return .attached(try json.decode(AttachReply.self, from: payload))
             case .output: return .output(payload)

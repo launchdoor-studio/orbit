@@ -75,6 +75,7 @@ final class TerminalTab {
         tree = tree.splitting(focused, axis: axis, with: pane)
         views[pane.session] = view
         container.addSubview(view)
+        container.effect = .reveal(pane.session, axis)
         focus(pane.session)
         onChange()
     }
@@ -87,6 +88,9 @@ final class TerminalTab {
         let next = [PaneTree.Direction.left, .up, .right, .down].lazy
             .compactMap { self.tree.neighbor(of: session, toward: $0, in: bounds) }.first
         guard let remaining = tree.removing(session) else { return false }
+        if !zoomed, let side = tree.side(of: session) {
+            container.effect = .collapse(view.frame, side.axis, second: side.second)
+        }
         tree = remaining
         views[session] = nil
         view.removeFromSuperview()
@@ -94,6 +98,26 @@ final class TerminalTab {
         if focused == session { focus(next ?? remaining.sessions[0]) } else { relayout() }
         onChange()
         return true
+    }
+
+    /// Brings a closed pane back: where it was, if the tab hasn't changed
+    /// shape since, else split off the focused pane.
+    func restore(_ session: String, from before: PaneTree) {
+        guard views[session] == nil, let pane = before.pane(session), let view = makeTerminal(pane) else { return }
+        if before.removing(session)?.sessions == tree.sessions {
+            // Keep what changed since (titles, folders) for the others.
+            var restored = before
+            for other in tree.panes { restored = restored.updating(other.session) { $0 = other } }
+            tree = restored
+        } else {
+            tree = tree.splitting(focused, axis: before.side(of: session)?.axis ?? .row, with: pane)
+        }
+        views[session] = view
+        container.addSubview(view)
+        zoomed = false
+        if let side = tree.side(of: session) { container.effect = .reveal(session, side.axis) }
+        focus(session)
+        onChange()
     }
 
     // MARK: Focus
@@ -128,6 +152,7 @@ final class TerminalTab {
 
     func toggleZoom() {
         guard isSplit else { return }
+        Motion.fade(container)
         zoomed.toggle()
         relayout()
         if let view = focusedView { view.window?.makeFirstResponder(view) }
@@ -177,6 +202,17 @@ final class PaneContainerView: NSView {
         didSet { applyPalette() }
     }
     var onRatio: ([Bool], Double) -> Void = { _, _ in }
+
+    /// An animation to play once the next layout has placed the panes.
+    enum Effect {
+        /// A new pane opens out from its divider.
+        case reveal(String, PaneTree.Axis)
+        /// A closed pane's space folds away from the pane taking it over.
+        case collapse(NSRect, PaneTree.Axis, second: Bool)
+    }
+    var effect: Effect? {
+        didSet { needsLayout = true }
+    }
     var onDragEnd: () -> Void = {}
 
     override init(frame: NSRect) {
@@ -275,6 +311,32 @@ final class PaneContainerView: NSView {
                 ? NSRect(x: divider.position - 3, y: r.y, width: 6, height: r.height)
                 : NSRect(x: r.x, y: divider.position - 3, width: r.width, height: 6)
             handle.window?.invalidateCursorRects(for: handle)
+        }
+
+        if let effect {
+            self.effect = nil
+            play(effect)
+        }
+    }
+
+    private func play(_ effect: Effect) {
+        let ground = NSColor(rgb: palette.background)
+        switch effect {
+        case let .reveal(session, axis):
+            guard let frame = views[session]?.frame else { return }
+            // New panes are always the second side: right of or below.
+            let end = axis == .row
+                ? NSRect(x: frame.maxX, y: frame.minY, width: 0, height: frame.height)
+                : NSRect(x: frame.minX, y: frame.maxY, width: frame.width, height: 0)
+            Motion.wipe(in: self, from: frame, to: end, color: ground)
+        case let .collapse(frame, axis, second):
+            let end: NSRect = switch (axis, second) {
+            case (.row, true): NSRect(x: frame.maxX, y: frame.minY, width: 0, height: frame.height)
+            case (.row, false): NSRect(x: frame.minX, y: frame.minY, width: 0, height: frame.height)
+            case (.column, true): NSRect(x: frame.minX, y: frame.maxY, width: frame.width, height: 0)
+            case (.column, false): NSRect(x: frame.minX, y: frame.minY, width: frame.width, height: 0)
+            }
+            Motion.wipe(in: self, from: frame, to: end, color: ground)
         }
     }
 }

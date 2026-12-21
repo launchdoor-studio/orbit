@@ -70,3 +70,10 @@ private let tree = PaneTree.pane(pane("a"))
     #expect(Workspace(windows: [WindowLayout(frame: Frame(x: 0, y: 0, width: 1, height: 1), tabs: [layout], selectedTab: 0)])
         .sessionIDs == ["a", "b", "c"])
 }
+
+@Test func panesKnowWhichSideOfTheirSplitTheyAreOn() {
+    #expect(tree.side(of: "a")! == (.row, false))
+    #expect(tree.side(of: "b")! == (.column, false))
+    #expect(tree.side(of: "c")! == (.column, true))
+    #expect(PaneTree.pane(pane("a")).side(of: "a") == nil)
+}

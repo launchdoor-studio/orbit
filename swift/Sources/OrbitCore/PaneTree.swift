@@ -85,6 +85,15 @@ public indirect enum PaneTree: Equatable, Sendable {
         public var position: Double
     }
 
+    /// The split a pane sits in directly: its axis, and whether the pane is
+    /// the second (right or lower) side. Nil for a lone pane.
+    public func side(of session: String) -> (axis: Axis, second: Bool)? {
+        guard case let .split(split) = self else { return nil }
+        if case let .pane(pane) = split.first, pane.session == session { return (split.axis, false) }
+        if case let .pane(pane) = split.second, pane.session == session { return (split.axis, true) }
+        return split.first.side(of: session) ?? split.second.side(of: session)
+    }
+
     // MARK: Changing
 
     /// Splits a pane in two; the new pane goes right of or below it.

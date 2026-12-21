@@ -12,9 +12,14 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate {
     private let content: WindowContentView
     /// Called when tabs change in a way the saved layout should follow.
     var onChange: () -> Void = {}
-    /// Called when a tab closes on its own or is closed (not on quit):
-    /// its session should end.
-    var onSessionsEnded: ([String]) -> Void = { _ in }
+    /// You closed a tab (index, as it was) or a pane (the tab's panes as
+    /// they were): its sessions should end, unless you reopen it soon.
+    var onTabClosed: (TabLayout, Int) -> Void = { _, _ in }
+    var onPaneClosed: (String, PaneTree, String) -> Void = { _, _, _ in }
+    /// You closed the window with its tabs still in it.
+    var onWindowClosed: (WindowLayout, [String]) -> Void = { _, _ in }
+    /// Set once closing the window has been agreed to.
+    private var closeConfirmed = false
     var onClose: (TerminalWindowController) -> Void = { _ in }
     var isTerminating = false
 
@@ -41,7 +46,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate {
         window.delegate = self
 
         strip.select = { [weak self] id in self?.select(id) }
-        strip.close = { [weak self] id in self?.closeTab(id) }
+        strip.close = { [weak self] id in self?.requestCloseTab(id) }
         strip.newTab = { [weak self] in self?.newTab() }
         strip.move = { [weak self] id, target in self?.move(id, before: target) }
         strip.toggleSidebar = { AppSettings.shared.update { $0.sidebarCollapsed.toggle() } }
@@ -109,7 +114,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate {
         let tab = tabs.remove(at: index)
         strip.items.removeAll { $0.id == id }
         tab.container.removeFromSuperview()
-        if !sessionEnded { onSessionsEnded(tab.sessions) }
+        if !sessionEnded { onTabClosed(tab.layout, index) }
         if tabs.isEmpty {
             window?.close()
             return
@@ -142,17 +147,46 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate {
 
     func split(_ axis: PaneTree.Axis) { selectedTab?.split(axis) }
 
-    /// ⌘W: the focused pane, or the tab when it has only one.
+    /// ⌘W: the focused pane, or the tab when it has only one; first asking,
+    /// if its program is still running.
     func closeFocusedPane() {
         guard let tab = selectedTab else { return }
-        closePane(tab.focused, in: tab.id)
+        let session = tab.focused
+        let tabID = tab.id
+        CloseGuard.confirm(tab.isSplit ? [session] : tab.sessions, closing: tab.isSplit ? "pane" : "tab",
+                           window: window) { [weak self] in self?.closePane(session, in: tabID) }
+    }
+
+    /// A tab's close button, or Close Tab: asks first if something runs.
+    func requestCloseTab(_ id: String) {
+        guard let tab = tabs.first(where: { $0.id == id }) else { return }
+        CloseGuard.confirm(tab.sessions, closing: "tab", window: window) { [weak self] in self?.closeTab(id) }
     }
 
     private func closePane(_ session: String, in tabID: String, sessionEnded: Bool = false) {
         guard let tab = tabs.first(where: { $0.id == tabID }) else { return }
         guard tab.isSplit else { return closeTab(tabID, sessionEnded: sessionEnded) }
-        if !sessionEnded { onSessionsEnded([session]) }
+        let before = tab.layout.tree
         _ = tab.remove(session)
+        if !sessionEnded { onPaneClosed(tabID, before, session) }
+    }
+
+    // MARK: Reopening
+
+    var isOpen: Bool { window?.isVisible == true && !tabs.isEmpty }
+
+    func reopenTab(_ layout: TabLayout, at index: Int) {
+        addTab(layout, at: min(index, tabs.count))
+        window?.makeKeyAndOrderFront(nil)
+    }
+
+    /// Puts a closed pane back in its tab. False if the tab is gone.
+    func reopenPane(_ session: String, in tabID: String, as before: PaneTree) -> Bool {
+        guard let tab = tabs.first(where: { $0.id == tabID }) else { return false }
+        tab.restore(session, from: before)
+        select(tabID)
+        window?.makeKeyAndOrderFront(nil)
+        return true
     }
 
     // MARK: Look
@@ -196,9 +230,20 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate {
 
     // MARK: Window
 
-    /// Closing a window ends its tabs' sessions. Quitting doesn't.
+    /// The close button and ⌘⇧W ask first when something still runs.
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        if closeConfirmed || isTerminating || sessions.isEmpty { return true }
+        CloseGuard.confirm(sessions, closing: "window", window: sender) { [weak self] in
+            self?.closeConfirmed = true
+            sender.close()
+        }
+        return false
+    }
+
+    /// Closing a window ends its tabs' sessions (after a moment, in case you
+    /// reopen it). Quitting doesn't.
     func windowWillClose(_ notification: Notification) {
-        if !isTerminating, !sessions.isEmpty { onSessionsEnded(sessions) }
+        if !isTerminating, !sessions.isEmpty { onWindowClosed(layout, sessions) }
         onClose(self)
     }
 
@@ -239,6 +284,7 @@ final class WindowContentView: NSView {
             AppSettings.shared.update { $0.sidebarWidth = width }
         }
         // Re-lay out when the placement or folding changes.
+        lastCollapsed = strip.collapsed
         observeStrip()
     }
 
@@ -253,11 +299,18 @@ final class WindowContentView: NSView {
         container.autoresizingMask = [.width, .height]
     }
 
+    /// Set when the list is folded away or brought back, so the next
+    /// layout slides it rather than snapping.
+    private var slideSideList = false
+    private var lastCollapsed: Bool?
+
     private func observeStrip() {
         withObservationTracking({ _ = (strip.placement, strip.collapsed) }, onChange: { [weak self] in
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard let self else { return }
+                    if self.lastCollapsed != nil, self.lastCollapsed != self.strip.collapsed { self.slideSideList = true }
+                    self.lastCollapsed = self.strip.collapsed
                     self.needsLayout = true
                     self.observeStrip()
                 }
@@ -278,8 +331,11 @@ final class WindowContentView: NSView {
         let side = strip.placement != .top && !strip.collapsed
         let width = side ? min(sidebarWidth, bounds.width - 200) : 0
 
+        let wasShown = !sideList.isHidden
+        let slide = slideSideList && strip.placement != .top && side != wasShown && Motion.enabled
+        slideSideList = false
         topBar.isHidden = strip.placement != .top
-        sideList.isHidden = !side
+        sideList.isHidden = !side && !slide
         header.isHidden = strip.placement == .top
         divider.isHidden = !side
 
@@ -294,6 +350,20 @@ final class WindowContentView: NSView {
                 main = NSRect(x: 0, y: 0, width: bounds.width - width, height: bounds.height)
                 divider.frame = NSRect(x: bounds.width - width - 3, y: 0, width: 6, height: bounds.height)
             }
+        }
+        if slide {
+            // The list slides over the terminal, which took its size at once.
+            let listWidth = min(sidebarWidth, bounds.width - 200)
+            let open = strip.placement == .left
+                ? NSRect(x: 0, y: 0, width: listWidth, height: bounds.height)
+                : NSRect(x: bounds.width - listWidth, y: 0, width: listWidth, height: bounds.height)
+            let closed = strip.placement == .left ? open.offsetBy(dx: -listWidth, dy: 0)
+                                                  : open.offsetBy(dx: listWidth, dy: 0)
+            sideList.frame = side ? closed : open
+            Motion.animate({ sideList.animator().frame = side ? open : closed }, completion: { [weak self] in
+                guard let self else { return }
+                if strip.collapsed || strip.placement == .top { sideList.isHidden = true }
+            })
         }
         let bar = NSRect(x: main.minX, y: 0, width: main.width, height: barHeight)
         if strip.placement == .top { topBar.frame = bar } else { header.frame = bar }

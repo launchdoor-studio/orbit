@@ -34,6 +34,10 @@ public struct Settings: Codable, Equatable, Sendable {
     public var sidebarWidth: Double = 230
     /// The side list, folded away (its button stays in the title bar).
     public var sidebarCollapsed = false
+    /// Ask before closing a pane, tab or window whose program still runs.
+    public var confirmClosingRunning = true
+    /// Ask before "Quit and End All Sessions".
+    public var confirmEndingAll = true
 
     public enum CursorShape: String, Codable, Sendable { case block, bar, underline }
 
@@ -89,6 +93,8 @@ public struct Settings: Codable, Equatable, Sendable {
         sidebarWidth = min(max(value(.sidebarWidth, defaults.sidebarWidth), Self.sidebarWidths.lowerBound),
                            Self.sidebarWidths.upperBound)
         sidebarCollapsed = value(.sidebarCollapsed, defaults.sidebarCollapsed)
+        confirmClosingRunning = value(.confirmClosingRunning, defaults.confirmClosingRunning)
+        confirmEndingAll = value(.confirmEndingAll, defaults.confirmEndingAll)
     }
 
     /// Carries over botttle's settings (snake_case keys, its own theme names).

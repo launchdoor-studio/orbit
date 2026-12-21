@@ -177,7 +177,7 @@ private struct TabDrop: DropDelegate {
             guard let id = object as? String, id != target else { return }
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    withAnimation(.spring(duration: 0.22)) { strip.move(id, target) }
+                    withAnimation(Motion.enabled ? .spring(duration: 0.22) : nil) { strip.move(id, target) }
                 }
             }
         }
@@ -190,6 +190,7 @@ private struct TabDrop: DropDelegate {
 /// Tabs on top: a row of chips in the title bar, after the traffic lights.
 struct TopTabBar: View {
     let strip: TabStrip
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let look = TabLook(palette: strip.palette)
@@ -205,7 +206,7 @@ struct TopTabBar: View {
         .padding(.trailing, 8)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .background(look.chrome.opacity(strip.opacity))
-        .animation(.spring(duration: 0.22), value: strip.items)
+        .animation(reduceMotion ? nil : .spring(duration: 0.22), value: strip.items)
     }
 }
 
@@ -213,6 +214,7 @@ struct TopTabBar: View {
 /// toggle and a new-tab button.
 struct SideTabList: View {
     let strip: TabStrip
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let look = TabLook(palette: strip.palette)
@@ -240,7 +242,7 @@ struct SideTabList: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(look.chrome.opacity(strip.opacity))
-        .animation(.spring(duration: 0.22), value: strip.items)
+        .animation(reduceMotion ? nil : .spring(duration: 0.22), value: strip.items)
     }
 }
 

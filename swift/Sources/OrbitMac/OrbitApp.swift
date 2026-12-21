@@ -43,7 +43,39 @@ public final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuItemValidati
         saveWorkspace()
         terminating = true
         controllers.forEach { $0.isTerminating = true }
+        // What you closed just now ends now, not in a few seconds.
+        Self.endSessions(closed.flatMap(\.sessions), wait: true)
+        closed.removeAll()
         return .terminateNow
+    }
+
+    // MARK: Reopening what you closed
+
+    /// Something closed in the last few seconds: its sessions still run in
+    /// the service, so ⌘Z can bring it back with its scrollback.
+    private struct Closed {
+        let id = UUID()
+        let what: String
+        let sessions: [String]
+        let reopen: () -> Void
+    }
+    private var closed: [Closed] = []
+    private static let reopenWindow: TimeInterval = 5
+
+    private func remember(_ what: String, sessions: [String], reopen: @escaping () -> Void) {
+        let item = Closed(what: what, sessions: sessions, reopen: reopen)
+        closed.append(item)
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.reopenWindow) { [weak self] in
+            guard let self, let index = closed.firstIndex(where: { $0.id == item.id }) else { return }
+            closed.remove(at: index)
+            Self.endSessions(item.sessions)
+        }
+    }
+
+    @objc func reopenClosed(_ sender: Any?) {
+        guard let item = closed.popLast() else { return }
+        item.reopen()
+        scheduleSave()
     }
 
     // MARK: Windows and tabs
@@ -89,7 +121,30 @@ public final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuItemValidati
         }
         let controller = TerminalWindowController(frame: frame)
         controller.onChange = { [weak self] in self?.scheduleSave() }
-        controller.onSessionsEnded = { ids in Self.endSessions(ids) }
+        controller.onTabClosed = { [weak self, weak controller] layout, index in
+            self?.remember("Tab", sessions: layout.tree.sessions) {
+                if let controller, controller.isOpen {
+                    controller.reopenTab(layout, at: index)
+                } else {
+                    self?.makeWindow(frame: nil, tabs: [layout], selected: 0)?.showWindow(nil)
+                }
+            }
+        }
+        controller.onPaneClosed = { [weak self, weak controller] tabID, before, session in
+            self?.remember("Pane", sessions: [session]) {
+                if controller?.reopenPane(session, in: tabID, as: before) == true { return }
+                let pane = before.pane(session)
+                let layout = TabLayout(session: session, workingDirectory: pane?.workingDirectory, title: pane?.title)
+                self?.makeWindow(frame: nil, tabs: [layout], selected: 0)?.showWindow(nil)
+            }
+        }
+        controller.onWindowClosed = { [weak self] layout, sessions in
+            self?.remember("Window", sessions: sessions) {
+                let frame = layout.frame
+                self?.makeWindow(frame: NSRect(x: frame.x, y: frame.y, width: frame.width, height: frame.height),
+                                 tabs: layout.tabs, selected: layout.selectedTab)?.showWindow(nil)
+            }
+        }
         controller.onClose = { [weak self] closed in
             self?.controllers.removeAll { $0 === closed }
             self?.scheduleSave()
@@ -160,6 +215,9 @@ public final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuItemValidati
 
     public func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
+        case #selector(reopenClosed(_:)):
+            item.title = closed.last.map { "Undo Close \($0.what)" } ?? "Undo Close"
+            return !closed.isEmpty
         case #selector(toggleTabSidebar(_:)):
             let settings = AppSettings.shared.current
             item.title = settings.sidebarCollapsed ? "Show Tabs" : "Hide Tabs"
@@ -179,11 +237,15 @@ public final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuItemValidati
 
     @objc func quitAndEndAllSessions(_ sender: Any?) {
         let ids = controllers.flatMap(\.sessions)
-        saveWorkspace()
-        terminating = true
-        controllers.forEach { $0.isTerminating = true }
-        Self.endSessions(ids, wait: true)
-        NSApp.terminate(sender)
+        CloseGuard.confirmEndingAll(ids) { [weak self] in
+            guard let self else { return }
+            saveWorkspace()
+            terminating = true
+            controllers.forEach { $0.isTerminating = true }
+            Self.endSessions(ids + closed.flatMap(\.sessions), wait: true)
+            closed.removeAll()
+            NSApp.terminate(sender)
+        }
     }
 
     private static func endSessions(_ ids: [String], wait: Bool = false) {
@@ -318,6 +380,8 @@ public final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuItemValidati
         equal.keyEquivalentModifierMask = [.command, .control]
 
         let edit = NSMenu(title: "Edit")
+        edit.addItem(withTitle: "Undo Close", action: #selector(reopenClosed(_:)), keyEquivalent: "z")
+        edit.addItem(.separator())
         edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
         edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")

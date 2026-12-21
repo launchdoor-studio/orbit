@@ -106,6 +106,14 @@ public final class SessionService: @unchecked Sendable {
             connection.send(.sessions(sessions.values.map {
                 SessionInfo(id: $0.id, pid: $0.pid, attached: $0.client != nil)
             }.sorted { $0.id < $1.id }))
+        case let .foreground(ids):
+            var running: [String: String] = [:]
+            for id in ids {
+                if let session = sessions[id], let name = ForegroundProgram.running(onTerminal: session.master) {
+                    running[id] = name
+                }
+            }
+            connection.send(.running(running))
 
         default:
             connection.send(.error("unexpected message"))

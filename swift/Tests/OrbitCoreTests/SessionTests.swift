@@ -120,3 +120,14 @@ import Testing
     #expect(id.allSatisfy { $0.isHexDigit })
     #expect(id != WorkspaceStore.newSessionID())
 }
+
+@Test func shellsInFrontMeanNothingIsRunning() throws {
+    #expect(ForegroundProgram.isShell("-fish"))
+    #expect(ForegroundProgram.isShell("/bin/zsh"))
+    #expect(!ForegroundProgram.isShell("vim"))
+    var reader = FrameReader()
+    reader.append(SessionMessage.foreground(ids: ["a", "b"]).encoded())
+    reader.append(SessionMessage.running(["a": "npm"]).encoded())
+    #expect(try reader.next() == .foreground(ids: ["a", "b"]))
+    #expect(try reader.next() == .running(["a": "npm"]))
+}

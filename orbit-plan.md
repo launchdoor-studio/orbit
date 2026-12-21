@@ -38,7 +38,7 @@
   - Uses the bundle ID `dev.orbit` (was `dev.botttle`) and the environment variables `ORBIT_SESSION`, `ORBIT_CONTROL_SOCKET` and `ORBIT_RUNTIME_DIR` (were `BOTTTLE_*`).
 
 ## Milestones
-Status (2026-12-21): milestones 1, 2 and 3 are done (tabs on top, left or right, set from View), and from milestone 4 so are splits and the Settings window, except the latency comparison with the Rust build, which needs a measuring tool such as Typometer and Accessibility permission. Build with `scripts/build-libghostty.sh` once, then `scripts/bundle-orbit.sh`.
+Status (2026-12-21): milestones 1, 2 and 3 are done (tabs on top, left or right, set from View), and from milestone 4 so are splits, the Settings window, animations, close confirmations and ⌘Z to reopen what you closed (profiles, the hotkey window and the status bar are left out unless wanted), except the latency comparison with the Rust build, which needs a measuring tool such as Typometer and Accessibility permission. Build with `scripts/build-libghostty.sh` once, then `scripts/bundle-orbit.sh`.
 
 1. Spike (1 week): libghostty in an NSView, a shell running, input latency measured against the Rust build.
 2. Core: PTY, the session service, keys, mouse, hyperlinks, image paste, themes.

@@ -58,6 +58,15 @@ public final class SessionClient {
         _ = try receive()
     }
 
+    /// What each session runs in front of its shell; idle ones are left out.
+    public func running(_ ids: [String]) throws -> [String: String] {
+        try send(.foreground(ids: ids))
+        guard case let .running(names) = try receive() else {
+            throw SessionError.protocolViolation("expected running programs")
+        }
+        return names
+    }
+
     public func list() throws -> [SessionInfo] {
         try send(.list)
         guard case let .sessions(list) = try receive() else {

@@ -63,6 +63,11 @@ private struct GeneralPane: View {
                 Toggle("Paste a copied image as a file path", isOn: settings.binding(\.pasteImages))
                 Toggle("Shift-Return types a newline", isOn: settings.binding(\.shiftEnterNewline))
             }
+            Section("Closing") {
+                Toggle("Ask before closing something that's still running",
+                       isOn: settings.binding(\.confirmClosingRunning))
+                Toggle("Ask before ending all sessions", isOn: settings.binding(\.confirmEndingAll))
+            }
         }
         .formStyle(.grouped)
         .frame(width: paneWidth)
