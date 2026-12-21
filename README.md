@@ -73,6 +73,8 @@ splits, settings, and a small background service that keeps your shells running.
 - Dropping a file on a pane types its path. `⌘`-click opens links and file
   paths.
 - Selecting text copies it. This can be turned off.
+- `⌘F` finds text in the scrollback. Every match is highlighted and the bar
+  counts them ("3 of 12").
 
 **Looks**
 
@@ -131,6 +133,11 @@ any Mac without a warning.
 | `⌘1`…`⌘8`, `⌘9` | Select a tab, or the last tab |
 | `⌃⌘S` | Hide or show the tab list |
 | `⌘C` / `⌘V` | Copy / paste |
+| `⌘F` | Find in the scrollback: `↩` / `⇧↩` for next / previous, `esc` to close |
+| `⌘G` / `⌘⇧G` | Next / previous match |
+| `⌘E` | Find the selected text |
+| `⌘K` | Clear the screen and scrollback |
+| `⌘+` / `⌘-` / `⌘0` | Bigger / smaller / actual size text, in the focused pane |
 | `⌃V` | Paste a clipboard image as a file path |
 | `⇧↩` | Newline instead of send |
 | `⌘`-click | Open the link or path under the pointer |
