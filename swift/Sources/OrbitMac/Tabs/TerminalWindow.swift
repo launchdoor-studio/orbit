@@ -73,6 +73,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate {
         tab.onChange = { [weak self] in self?.onChange() }
         tab.onPaneExit = { [weak self] session in self?.closePane(session, in: id, sessionEnded: true) }
         tab.container.palette = strip.palette
+        tab.container.opacity = strip.opacity
         let position = index ?? tabs.firstIndex { $0.id == strip.selected }.map { $0 + 1 } ?? tabs.count
         tabs.insert(tab, at: position)
         strip.items.insert(TabStrip.Item(id: id, title: tab.title), at: position)
@@ -197,7 +198,10 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate {
         strip.collapsed = settings.sidebarCollapsed
         strip.opacity = settings.opacity
         applyTransparency(settings)
-        for tab in tabs { tab.container.palette = settings.palette }
+        for tab in tabs {
+            tab.container.palette = settings.palette
+            tab.container.opacity = settings.opacity
+        }
         content.sidebarWidth = settings.sidebarWidth
         content.needsLayout = true
     }

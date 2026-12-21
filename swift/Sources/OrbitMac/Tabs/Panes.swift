@@ -197,8 +197,15 @@ final class PaneContainerView: NSView {
     private var focused = ""
     private var zoomed = false
     private var handles: [PaneDividerHandle] = []
+    /// The hairlines, one in each gap between panes.
+    private var lines: [CALayer] = []
     private var dims: [String: PaneDimView] = [:]
     var palette: Palette = AppSettings.shared.current.palette {
+        didSet { applyPalette() }
+    }
+    /// The window's opacity. The container itself stays clear, so a
+    /// see-through terminal shows the desktop, not a solid fill behind it.
+    var opacity: Double = AppSettings.shared.current.opacity {
         didSet { applyPalette() }
     }
     var onRatio: ([Bool], Double) -> Void = { _, _ in }
@@ -246,12 +253,21 @@ final class PaneContainerView: NSView {
         needsLayout = true
     }
 
-    private func applyPalette() {
-        // The gap between panes shows this colour: the hairline.
+    /// The colour of the hairline between panes, as see-through as the window.
+    private var lineColor: NSColor {
         let ground = NSColor(rgb: palette.background)
         let line = ground.blended(withFraction: palette.appearance == .dark ? 0.16 : 0.2,
                                   of: palette.appearance == .dark ? .white : .black) ?? ground
-        layer?.backgroundColor = line.cgColor
+        return line.withAlphaComponent(opacity)
+    }
+
+    private func applyPalette() {
+        let ground = NSColor(rgb: palette.background)
+        layer?.backgroundColor = NSColor.clear.cgColor
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for line in lines { line.backgroundColor = lineColor.cgColor }
+        CATransaction.commit()
         for dim in dims.values { dim.color = ground }
     }
 
@@ -304,6 +320,24 @@ final class PaneContainerView: NSView {
             addSubview(handle)
             handles.append(handle)
         }
+        // The hairlines fill the gaps the terminals leave.
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        while lines.count > dividers.count { lines.removeLast().removeFromSuperlayer() }
+        while lines.count < dividers.count {
+            let line = CALayer()
+            line.backgroundColor = lineColor.cgColor
+            layer?.addSublayer(line)
+            lines.append(line)
+        }
+        for (line, divider) in zip(lines, dividers) {
+            let r = divider.region
+            line.frame = divider.axis == .row
+                ? NSRect(x: divider.position - Self.gap / 2, y: r.y, width: Self.gap, height: r.height)
+                : NSRect(x: r.x, y: divider.position - Self.gap / 2, width: r.width, height: Self.gap)
+        }
+        CATransaction.commit()
+
         for (handle, divider) in zip(handles, dividers) {
             handle.divider = divider
             let r = divider.region
@@ -320,7 +354,7 @@ final class PaneContainerView: NSView {
     }
 
     private func play(_ effect: Effect) {
-        let ground = NSColor(rgb: palette.background)
+        let ground = NSColor(rgb: palette.background).withAlphaComponent(opacity)
         switch effect {
         case let .reveal(session, axis):
             guard let frame = views[session]?.frame else { return }
