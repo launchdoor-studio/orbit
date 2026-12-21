@@ -38,7 +38,10 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient {
         self.sessionID = sessionID
         self.workingDirectory = workingDirectory
         super.init(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
-        wantsLayer = true
+        // No wantsLayer here: libghostty makes this a layer-hosting view by
+        // giving it its own layer first. Turning layers on before that makes
+        // AppKit manage the layer too, and in a see-through window frames
+        // then show late or wrong (a selection didn't draw while dragging).
 
         var config = ghostty_surface_config_new()
         config.platform_tag = GHOSTTY_PLATFORM_MACOS
@@ -125,6 +128,7 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient {
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
         updateSize(newSize)
+        placeFindBar()
     }
 
     override func viewDidChangeBackingProperties() {
@@ -378,17 +382,44 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient {
                 self?.perform(forward ? "navigate_search:next" : "navigate_search:previous")
             }
             bar.onClose = { [weak self] in self?.closeFind() }
-            bar.translatesAutoresizingMaskIntoConstraints = false
-            addSubview(bar)
-            NSLayoutConstraint.activate([
-                bar.topAnchor.constraint(equalTo: topAnchor, constant: 10),
-                bar.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
-                bar.widthAnchor.constraint(equalToConstant: 330),
-                bar.heightAnchor.constraint(equalToConstant: 38),
-            ])
             findBar = bar
+            attachFindBar()
         }
         findBar?.show(needle: needle)
+    }
+
+    // The bar sits beside the terminal, over its top-right corner: a
+    // layer-hosting view can't hold subviews. Its menu actions (⌘G, ⌘E)
+    // still reach the terminal, which is the bar's next responder.
+
+    private func attachFindBar() {
+        guard let bar = findBar, let superview else { return }
+        superview.addSubview(bar, positioned: .above, relativeTo: self)
+        bar.nextResponder = self
+        placeFindBar()
+    }
+
+    private func placeFindBar() {
+        guard let bar = findBar, let superview, bar.superview === superview else { return }
+        let size = NSSize(width: 330, height: 38)
+        let corner = NSRect(x: bounds.maxX - 12 - size.width, y: bounds.maxY - 10 - size.height,
+                            width: size.width, height: size.height)
+        bar.frame = superview.convert(corner, from: self)
+        bar.isHidden = isHidden
+    }
+
+    override func setFrameOrigin(_ newOrigin: NSPoint) {
+        super.setFrameOrigin(newOrigin)
+        placeFindBar()
+    }
+
+    override var isHidden: Bool {
+        didSet { findBar?.isHidden = isHidden }
+    }
+
+    override func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
+        if superview == nil { findBar?.removeFromSuperview() } else { attachFindBar() }
     }
 
     func searchEnded() {
