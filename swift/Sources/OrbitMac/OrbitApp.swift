@@ -1,0 +1,455 @@
+import AppKit
+import OrbitCore
+
+/// The app: menus, the About panel, and its windows.
+///
+/// Each window draws its own tabs (on top, or down either side), and each
+/// tab is a terminal whose shell lives in the session service. Quitting only detaches the
+/// terminals; the layout is saved and comes back on the next launch.
+@MainActor
+public final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
+    private let store = WorkspaceStore()
+    /// Set while quitting, so closing windows doesn't end their sessions.
+    private var terminating = false
+    private var pendingSave: DispatchWorkItem?
+
+    public static func run() {
+        let app = NSApplication.shared
+        let delegate = OrbitApp()
+        app.delegate = delegate
+        app.setActivationPolicy(.regular)
+        withExtendedLifetime(delegate) { app.run() }
+    }
+
+    public func applicationDidFinishLaunching(_ notification: Notification) {
+        AppIcon.applyIfUnbundled()
+        NSApp.mainMenu = makeMainMenu()
+        applyLook(AppSettings.shared.current)
+        AppSettings.shared.observe { [weak self] settings in self?.applyLook(settings) }
+        if !restoreWorkspace() { newWindow(nil) }
+        NSApp.activate()
+    }
+
+    public func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        false
+    }
+
+    public func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        if !hasVisibleWindows { newWindow(nil) }
+        return true
+    }
+
+    public func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        saveWorkspace()
+        terminating = true
+        controllers.forEach { $0.isTerminating = true }
+        // What you closed just now ends now, not in a few seconds.
+        Self.endSessions(closed.flatMap(\.sessions), wait: true)
+        closed.removeAll()
+        return .terminateNow
+    }
+
+    // MARK: Reopening what you closed
+
+    /// Something closed in the last few seconds: its sessions still run in
+    /// the service, so ⌘Z can bring it back with its scrollback.
+    private struct Closed {
+        let id = UUID()
+        let what: String
+        let sessions: [String]
+        let reopen: () -> Void
+    }
+    private var closed: [Closed] = []
+    private static let reopenWindow: TimeInterval = 5
+
+    private func remember(_ what: String, sessions: [String], reopen: @escaping () -> Void) {
+        let item = Closed(what: what, sessions: sessions, reopen: reopen)
+        closed.append(item)
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.reopenWindow) { [weak self] in
+            guard let self, let index = closed.firstIndex(where: { $0.id == item.id }) else { return }
+            closed.remove(at: index)
+            Self.endSessions(item.sessions)
+        }
+    }
+
+    @objc func reopenClosed(_ sender: Any?) {
+        guard let item = closed.popLast() else { return }
+        item.reopen()
+        scheduleSave()
+    }
+
+    // MARK: Windows and tabs
+
+    private var controllers: [TerminalWindowController] = []
+
+    private var current: TerminalWindowController? {
+        controllers.first { $0.window === NSApp.keyWindow } ?? controllers.first { $0.window?.isMainWindow == true }
+            ?? controllers.first
+    }
+
+    @objc func newTab(_ sender: Any?) {
+        guard let current else { return newWindow(sender) }
+        current.newTab()
+    }
+
+    @objc func newWindow(_ sender: Any?) {
+        let tab = TabLayout(session: WorkspaceStore.newSessionID(),
+                            workingDirectory: current?.selectedTerminal?.workingDirectory, title: nil)
+        guard let controller = makeWindow(frame: nil, tabs: [tab], selected: 0) else { return }
+        // Each new window steps out from the last instead of landing on top of it.
+        if let last = controllers.last(where: { $0 !== controller && $0.window?.isVisible == true })?.window,
+           let window = controller.window {
+            window.setFrameTopLeftPoint(window.cascadeTopLeft(from: NSPoint(x: last.frame.minX, y: last.frame.maxY)))
+        } else {
+            controller.window?.center()
+        }
+        controller.showWindow(nil)
+    }
+
+    @discardableResult
+    private func makeWindow(frame: NSRect?, tabs: [TabLayout], selected: Int) -> TerminalWindowController? {
+        guard TerminalEngine.shared != nil else {
+            // The engine failed to start; show the logo rather than nothing.
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 580),
+                                  styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                                  backing: .buffered, defer: false)
+            window.contentView = TerminalPlaceholderView()
+            window.isReleasedWhenClosed = false
+            window.center()
+            window.makeKeyAndOrderFront(nil)
+            return nil
+        }
+        let controller = TerminalWindowController(frame: frame)
+        controller.onChange = { [weak self] in self?.scheduleSave() }
+        controller.onTabClosed = { [weak self, weak controller] layout, index in
+            self?.remember("Tab", sessions: layout.tree.sessions) {
+                if let controller, controller.isOpen {
+                    controller.reopenTab(layout, at: index)
+                } else {
+                    self?.makeWindow(frame: nil, tabs: [layout], selected: 0)?.showWindow(nil)
+                }
+            }
+        }
+        controller.onPaneClosed = { [weak self, weak controller] tabID, before, session in
+            self?.remember("Pane", sessions: [session]) {
+                if controller?.reopenPane(session, in: tabID, as: before) == true { return }
+                let pane = before.pane(session)
+                let layout = TabLayout(session: session, workingDirectory: pane?.workingDirectory, title: pane?.title)
+                self?.makeWindow(frame: nil, tabs: [layout], selected: 0)?.showWindow(nil)
+            }
+        }
+        controller.onWindowClosed = { [weak self] layout, sessions in
+            self?.remember("Window", sessions: sessions) {
+                let frame = layout.frame
+                self?.makeWindow(frame: NSRect(x: frame.x, y: frame.y, width: frame.width, height: frame.height),
+                                 tabs: layout.tabs, selected: layout.selectedTab)?.showWindow(nil)
+            }
+        }
+        controller.onClose = { [weak self] closed in
+            self?.controllers.removeAll { $0 === closed }
+            self?.scheduleSave()
+        }
+        for tab in tabs { controller.addTab(tab, select: false, at: controller.tabs.count) }
+        guard !controller.tabs.isEmpty else { return nil }
+        controller.selectTab(at: selected)
+        controllers.append(controller)
+        return controller
+    }
+
+    /// ⌘W, as in iTerm2: the focused pane, then the tab, then the window.
+    @objc func closePane(_ sender: Any?) {
+        if let current { current.closeFocusedPane() } else { NSApp.keyWindow?.performClose(sender) }
+    }
+
+    @objc func closeTab(_ sender: Any?) {
+        guard let current, let id = current.strip.selected else { return }
+        current.closeTab(id)
+    }
+
+    // MARK: Panes
+
+    @objc func splitSideBySide(_ sender: Any?) { current?.split(.row) }
+    @objc func splitStacked(_ sender: Any?) { current?.split(.column) }
+    @objc func selectPaneInDirection(_ sender: NSMenuItem) {
+        guard let direction = Self.direction(sender.tag) else { return }
+        current?.selectedTab?.focusPane(toward: direction)
+    }
+    @objc func nextPane(_ sender: Any?) { current?.selectedTab?.focusPane(offset: 1) }
+    @objc func previousPane(_ sender: Any?) { current?.selectedTab?.focusPane(offset: -1) }
+    @objc func toggleZoom(_ sender: Any?) { current?.selectedTab?.toggleZoom() }
+    @objc func moveDivider(_ sender: NSMenuItem) {
+        guard let direction = Self.direction(sender.tag) else { return }
+        current?.selectedTab?.moveDivider(toward: direction)
+    }
+    @objc func equalizePanes(_ sender: Any?) { current?.selectedTab?.equalize() }
+
+    private static func direction(_ tag: Int) -> PaneTree.Direction? {
+        [PaneTree.Direction.left, .right, .up, .down].indices.contains(tag)
+            ? [PaneTree.Direction.left, .right, .up, .down][tag] : nil
+    }
+
+    @objc func closeWindow(_ sender: Any?) {
+        NSApp.keyWindow?.performClose(sender)
+    }
+
+    @objc func nextTab(_ sender: Any?) { current?.selectTab(offset: 1) }
+    @objc func previousTab(_ sender: Any?) { current?.selectTab(offset: -1) }
+    @objc func selectNumberedTab(_ sender: NSMenuItem) {
+        guard let current else { return }
+        // ⌘9 is always the last tab, as in browsers and iTerm2.
+        current.selectTab(at: sender.tag == 9 ? current.strip.items.count - 1 : sender.tag - 1)
+    }
+
+    @objc func placeTabs(_ sender: NSMenuItem) {
+        guard let placement = sender.representedObject as? String,
+              let value = OrbitCore.Settings.TabPlacement(rawValue: placement) else { return }
+        AppSettings.shared.update {
+            $0.tabPlacement = value
+            $0.sidebarCollapsed = false
+        }
+    }
+
+    @objc func toggleTabSidebar(_ sender: Any?) {
+        AppSettings.shared.update { $0.sidebarCollapsed.toggle() }
+    }
+
+    public func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        switch item.action {
+        case #selector(reopenClosed(_:)):
+            item.title = closed.last.map { "Undo Close \($0.what)" } ?? "Undo Close"
+            return !closed.isEmpty
+        case #selector(toggleTabSidebar(_:)):
+            let settings = AppSettings.shared.current
+            item.title = settings.sidebarCollapsed ? "Show Tabs" : "Hide Tabs"
+            return settings.tabPlacement != .top
+        case #selector(nextTab(_:)), #selector(previousTab(_:)), #selector(selectNumberedTab(_:)):
+            return (current?.strip.items.count ?? 0) > 1
+        case #selector(selectPaneInDirection(_:)), #selector(nextPane(_:)), #selector(previousPane(_:)),
+             #selector(moveDivider(_:)), #selector(equalizePanes(_:)):
+            return current?.selectedTab?.isSplit ?? false
+        case #selector(toggleZoom(_:)):
+            item.state = current?.selectedTab?.zoomed == true ? .on : .off
+            return current?.selectedTab?.isSplit ?? false
+        default:
+            return true
+        }
+    }
+
+    @objc func quitAndEndAllSessions(_ sender: Any?) {
+        let ids = controllers.flatMap(\.sessions)
+        CloseGuard.confirmEndingAll(ids) { [weak self] in
+            guard let self else { return }
+            saveWorkspace()
+            terminating = true
+            controllers.forEach { $0.isTerminating = true }
+            Self.endSessions(ids + closed.flatMap(\.sessions), wait: true)
+            closed.removeAll()
+            NSApp.terminate(sender)
+        }
+    }
+
+    private static func endSessions(_ ids: [String], wait: Bool = false) {
+        guard !ids.isEmpty, let executable = Bundle.main.executablePath else { return }
+        let work: @Sendable () -> Void = {
+            do {
+                try SessionClient(executable: executable).terminate(ids)
+            } catch {
+                NSLog("orbit: could not end sessions: %@", "\(error)")
+            }
+        }
+        if wait { work() } else { DispatchQueue.global(qos: .utility).async(execute: work) }
+    }
+
+    // MARK: Look
+
+    /// The theme reaches past the terminal: the tabs, the window ground and
+    /// the light or dark title bar.
+    private func applyLook(_ settings: OrbitCore.Settings) {
+        let palette = settings.palette
+        NSApp.appearance = NSAppearance(named: palette.appearanceName)
+        for controller in controllers { controller.apply(settings) }
+        themeMenu?.items.forEach { $0.state = $0.title == palette.name ? .on : .off }
+        placementItems.forEach { $0.state = $0.representedObject as? String == settings.tabPlacement.rawValue ? .on : .off }
+    }
+
+    private var themeMenu: NSMenu?
+    private var placementItems: [NSMenuItem] = []
+
+    @objc func chooseTheme(_ sender: NSMenuItem) {
+        AppSettings.shared.update { $0.choose(theme: sender.title) }
+    }
+
+    // MARK: Workspace
+
+    /// Saves soon, once a burst of changes (a drag, a resize) settles.
+    private func scheduleSave() {
+        guard !terminating else { return }
+        pendingSave?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.saveWorkspace() }
+        pendingSave = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
+    }
+
+    private func saveWorkspace() {
+        pendingSave?.cancel()
+        pendingSave = nil
+        do {
+            try store.save(Workspace(windows: controllers.map(\.layout).filter { !$0.tabs.isEmpty }))
+        } catch {
+            NSLog("orbit: could not save the workspace: %@", "\(error)")
+        }
+    }
+
+    /// Reopens the saved windows and tabs. False if there was nothing to open.
+    private func restoreWorkspace() -> Bool {
+        guard let workspace = store.load(), !workspace.windows.isEmpty else { return false }
+        for layout in workspace.windows {
+            let frame = layout.frame
+            makeWindow(frame: NSRect(x: frame.x, y: frame.y, width: frame.width, height: frame.height),
+                       tabs: layout.tabs, selected: layout.selectedTab)?.showWindow(nil)
+        }
+        return !controllers.isEmpty
+    }
+
+    @objc func showSettings(_ sender: Any?) {
+        PreferencesWindowController.shared.showWindow(sender)
+        PreferencesWindowController.shared.window?.makeKeyAndOrderFront(sender)
+    }
+
+    @objc func showAbout(_ sender: Any?) {
+        var options: [NSApplication.AboutPanelOptionKey: Any] = [
+            .applicationName: Identity.name,
+            .applicationVersion: Identity.version,
+        ]
+        if let icon = AppIcon.image { options[.applicationIcon] = icon }
+        NSApp.orderFrontStandardAboutPanel(options: options)
+    }
+
+    private func makeMainMenu() -> NSMenu {
+        let main = NSMenu()
+        let name = Identity.name
+
+        let app = NSMenu(title: name)
+        app.addItem(withTitle: "About \(name)", action: #selector(showAbout(_:)), keyEquivalent: "")
+        app.addItem(.separator())
+        app.addItem(withTitle: "Settings…", action: #selector(showSettings(_:)), keyEquivalent: ",")
+        app.addItem(.separator())
+        app.addItem(withTitle: "Hide \(name)", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        let hideOthers = app.addItem(
+            withTitle: "Hide Others", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
+        hideOthers.keyEquivalentModifierMask = [.command, .option]
+        app.addItem(withTitle: "Show All", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
+        app.addItem(.separator())
+        app.addItem(withTitle: "Quit \(name)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        app.addItem(withTitle: "Quit and End All Sessions…", action: #selector(quitAndEndAllSessions(_:)),
+                    keyEquivalent: "")
+
+        let file = NSMenu(title: "File")
+        file.addItem(withTitle: "New Window", action: #selector(newWindow(_:)), keyEquivalent: "n")
+        file.addItem(withTitle: "New Tab", action: #selector(newTab(_:)), keyEquivalent: "t")
+        file.addItem(.separator())
+        file.addItem(withTitle: "Close", action: #selector(closePane(_:)), keyEquivalent: "w")
+        file.addItem(withTitle: "Close Tab", action: #selector(closeTab(_:)), keyEquivalent: "")
+        file.addItem(withTitle: "Close Window", action: #selector(closeWindow(_:)), keyEquivalent: "W")
+
+        let shell = NSMenu(title: "Shell")
+        shell.addItem(withTitle: "Split Side by Side", action: #selector(splitSideBySide(_:)), keyEquivalent: "d")
+        // Shifted shortcuts are written as the shifted character.
+        shell.addItem(withTitle: "Split Top and Bottom", action: #selector(splitStacked(_:)), keyEquivalent: "D")
+        shell.addItem(.separator())
+        let arrows: [(String, String)] = [("Left", "\u{F702}"), ("Right", "\u{F703}"), ("Above", "\u{F700}"), ("Below", "\u{F701}")]
+        for (index, (name, key)) in arrows.enumerated() {
+            let item = shell.addItem(withTitle: "Select Pane \(name)", action: #selector(selectPaneInDirection(_:)), keyEquivalent: key)
+            item.keyEquivalentModifierMask = [.command, .option]
+            item.tag = index
+        }
+        shell.addItem(withTitle: "Next Pane", action: #selector(nextPane(_:)), keyEquivalent: "]")
+        shell.addItem(withTitle: "Previous Pane", action: #selector(previousPane(_:)), keyEquivalent: "[")
+        shell.addItem(.separator())
+        let zoom = shell.addItem(withTitle: "Maximize Pane", action: #selector(toggleZoom(_:)), keyEquivalent: "\r")
+        zoom.keyEquivalentModifierMask = [.command, .shift]
+        let resize = NSMenu(title: "Move Divider")
+        let moves: [(String, String)] = [("Left", "\u{F702}"), ("Right", "\u{F703}"), ("Up", "\u{F700}"), ("Down", "\u{F701}")]
+        for (index, (name, key)) in moves.enumerated() {
+            let item = resize.addItem(withTitle: "Move Divider \(name)", action: #selector(moveDivider(_:)), keyEquivalent: key)
+            item.keyEquivalentModifierMask = [.command, .control]
+            item.tag = index
+        }
+        shell.addItem(withTitle: "Move Divider", action: nil, keyEquivalent: "").submenu = resize
+        let equal = shell.addItem(withTitle: "Make Panes Equal", action: #selector(equalizePanes(_:)), keyEquivalent: "=")
+        equal.keyEquivalentModifierMask = [.command, .control]
+
+        let edit = NSMenu(title: "Edit")
+        edit.addItem(withTitle: "Undo Close", action: #selector(reopenClosed(_:)), keyEquivalent: "z")
+        edit.addItem(.separator())
+        edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+
+        let view = NSMenu(title: "View")
+        let themes = NSMenu(title: "Theme")
+        for palette in Palette.all {
+            themes.addItem(withTitle: palette.name, action: #selector(chooseTheme(_:)), keyEquivalent: "")
+        }
+        themeMenu = themes
+        view.addItem(withTitle: "Theme", action: nil, keyEquivalent: "").submenu = themes
+        view.addItem(.separator())
+        placementItems = OrbitCore.Settings.TabPlacement.allCases.map { placement in
+            let item = view.addItem(withTitle: placement.title, action: #selector(placeTabs(_:)), keyEquivalent: "")
+            item.representedObject = placement.rawValue
+            return item
+        }
+        let toggle = view.addItem(withTitle: "Hide Tabs", action: #selector(toggleTabSidebar(_:)), keyEquivalent: "s")
+        toggle.keyEquivalentModifierMask = [.control, .command]
+
+        let window = NSMenu(title: "Window")
+        window.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        window.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+        window.addItem(.separator())
+        window.addItem(withTitle: "Show Next Tab", action: #selector(nextTab(_:)), keyEquivalent: "}")
+        window.addItem(withTitle: "Show Previous Tab", action: #selector(previousTab(_:)), keyEquivalent: "{")
+        let controlTab = window.addItem(withTitle: "Next Tab", action: #selector(nextTab(_:)), keyEquivalent: "\t")
+        controlTab.keyEquivalentModifierMask = [.control]
+        controlTab.isAlternate = false
+        controlTab.isHidden = true
+        controlTab.allowsKeyEquivalentWhenHidden = true
+        let controlShiftTab = window.addItem(withTitle: "Previous Tab", action: #selector(previousTab(_:)), keyEquivalent: "\t")
+        controlShiftTab.keyEquivalentModifierMask = [.control, .shift]
+        controlShiftTab.isHidden = true
+        controlShiftTab.allowsKeyEquivalentWhenHidden = true
+        for number in 1...9 {
+            let item = window.addItem(withTitle: number == 9 ? "Select Last Tab" : "Select Tab \(number)",
+                                      action: #selector(selectNumberedTab(_:)), keyEquivalent: "\(number)")
+            item.tag = number
+        }
+        NSApp.windowsMenu = window
+
+        for submenu in [app, file, edit, shell, view, window] {
+            main.addItem(withTitle: submenu.title, action: nil, keyEquivalent: "").submenu = submenu
+        }
+        return main
+    }
+}
+
+/// Stands where the terminal will go: the logo, small, on the window ground.
+final class TerminalPlaceholderView: NSView {
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.backgroundColor = AppSettings.shared.current.palette.groundColor.cgColor
+
+        let logo = NSImageView(image: AppIcon.logo ?? NSImage())
+        logo.imageScaling = .scaleProportionallyUpOrDown
+        logo.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(logo)
+        NSLayoutConstraint.activate([
+            logo.centerXAnchor.constraint(equalTo: centerXAnchor),
+            logo.centerYAnchor.constraint(equalTo: centerYAnchor),
+            logo.widthAnchor.constraint(equalToConstant: 160),
+            logo.heightAnchor.constraint(equalToConstant: 160),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+}

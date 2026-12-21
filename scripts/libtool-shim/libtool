@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Stands in for Apple's libtool while libghostty builds.
+#
+# Ghostty merges its static archives with `libtool -static -o out a.a b.a ...`.
+# Zig 0.15 writes archive members that are not 8-byte aligned, and the libtool
+# in Xcode 27 skips such members with only a warning, so the merged library
+# comes out missing most of its code. LLVM's archiver (`zig ar`) reads them
+# fine and writes a Darwin-format archive with aligned members instead.
+set -euo pipefail
+
+if [ "${1:-}" = "-static" ] && [ "${2:-}" = "-o" ] && [ $# -ge 4 ]; then
+  out="$3"; shift 3
+  rm -f "$out"
+  # q: append without replacing same-named members; L: add the members of
+  # each archive rather than the archive itself.
+  zig ar qcL --format=darwin "$out" "$@"
+  zig ar s "$out"
+  exit 0
+fi
+
+exec /usr/bin/libtool "$@"
