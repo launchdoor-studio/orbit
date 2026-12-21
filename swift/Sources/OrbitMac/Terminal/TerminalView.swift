@@ -16,6 +16,8 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient {
     private var keyText: [String]?
     private var markedText = NSMutableAttributedString()
     private var trackingArea: NSTrackingArea?
+    /// Shown while a search is open in this terminal.
+    private var findBar: FindBar?
 
     /// The session in the service this terminal shows.
     let sessionID: String
@@ -353,6 +355,64 @@ final class TerminalView: NSView, @preconcurrency NSTextInputClient {
         window?.makeFirstResponder(self)
         return true
     }
+
+    // MARK: Find (Edit menu)
+
+    // The menu items reach the terminal through the responder chain, also
+    // from the find bar's field, which sits inside this view.
+
+    /// ⌘F: libghostty starts a search and asks for the bar (searchStarted).
+    @objc func showFind(_ sender: Any?) {
+        if let findBar { findBar.show(needle: nil) } else { perform("start_search") }
+    }
+    @objc func findNextMatch(_ sender: Any?) { perform("navigate_search:next") }
+    @objc func findPreviousMatch(_ sender: Any?) { perform("navigate_search:previous") }
+    @objc func findSelection(_ sender: Any?) { perform("search_selection") }
+
+    func searchStarted(needle: String?) {
+        if findBar == nil {
+            let bar = FindBar()
+            bar.appearance = NSAppearance(named: AppSettings.shared.current.palette.appearance == .light ? .aqua : .darkAqua)
+            bar.onSearch = { [weak self] needle in self?.perform("search:\(needle)") }
+            bar.onNavigate = { [weak self] forward in
+                self?.perform(forward ? "navigate_search:next" : "navigate_search:previous")
+            }
+            bar.onClose = { [weak self] in self?.closeFind() }
+            bar.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(bar)
+            NSLayoutConstraint.activate([
+                bar.topAnchor.constraint(equalTo: topAnchor, constant: 10),
+                bar.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+                bar.widthAnchor.constraint(equalToConstant: 330),
+                bar.heightAnchor.constraint(equalToConstant: 38),
+            ])
+            findBar = bar
+        }
+        findBar?.show(needle: needle)
+    }
+
+    func searchEnded() {
+        guard let bar = findBar else { return }
+        findBar = nil
+        let hadFocus = window?.firstResponder.map { ($0 as? NSView)?.isDescendant(of: bar) ?? false } ?? false
+        bar.removeFromSuperview()
+        if hadFocus { window?.makeFirstResponder(self) }
+    }
+
+    func searchCounted(total: Int?) { findBar?.total = total }
+    func searchSelected(_ index: Int?) { findBar?.selected = index }
+
+    private func closeFind() {
+        perform("end_search")
+        searchEnded()
+    }
+
+    // MARK: Text size and clearing (View and Edit menus)
+
+    @objc func makeTextBigger(_ sender: Any?) { perform("increase_font_size:1") }
+    @objc func makeTextSmaller(_ sender: Any?) { perform("decrease_font_size:1") }
+    @objc func makeTextActualSize(_ sender: Any?) { perform("reset_font_size") }
+    @objc func clearBuffer(_ sender: Any?) { perform("clear_screen") }
 
     // MARK: Copy and paste (Edit menu)
 

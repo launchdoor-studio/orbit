@@ -163,6 +163,21 @@ final class TerminalEngine {
             let shape = action.action.mouse_shape
             onMain { view.setPointer(shape) }
             return true
+        case GHOSTTY_ACTION_START_SEARCH:
+            let needle = action.action.start_search.needle.map { String(cString: $0) }
+            onMain { view.searchStarted(needle: needle) }
+            return true
+        case GHOSTTY_ACTION_END_SEARCH:
+            onMain { view.searchEnded() }
+            return true
+        case GHOSTTY_ACTION_SEARCH_TOTAL:
+            let total = action.action.search_total.total
+            onMain { view.searchCounted(total: total >= 0 ? Int(total) : nil) }
+            return true
+        case GHOSTTY_ACTION_SEARCH_SELECTED:
+            let selected = action.action.search_selected.selected
+            onMain { view.searchSelected(selected >= 0 ? Int(selected) : nil) }
+            return true
         case GHOSTTY_ACTION_RING_BELL:
             onMain { NSSound.beep() }
             return true

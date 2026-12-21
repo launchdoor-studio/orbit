@@ -72,7 +72,15 @@ public final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuItemValidati
         }
     }
 
+    /// The text being typed into, if a text field has focus (the find bar,
+    /// Settings): there ⌘Z undoes typing, not a close.
+    private var editingText: NSTextView? { NSApp.keyWindow?.firstResponder as? NSTextView }
+
     @objc func reopenClosed(_ sender: Any?) {
+        if let undo = editingText?.undoManager {
+            if undo.canUndo { undo.undo() }
+            return
+        }
         guard let item = closed.popLast() else { return }
         item.reopen()
         scheduleSave()
@@ -216,6 +224,10 @@ public final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuItemValidati
     public func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
         case #selector(reopenClosed(_:)):
+            if let text = editingText {
+                item.title = "Undo"
+                return text.undoManager?.canUndo ?? false
+            }
             item.title = closed.last.map { "Undo Close \($0.what)" } ?? "Undo Close"
             return !closed.isEmpty
         case #selector(toggleTabSidebar(_:)):
@@ -385,6 +397,16 @@ public final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuItemValidati
         edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
         edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        edit.addItem(.separator())
+        // These go to the focused terminal through the responder chain.
+        let find = NSMenu(title: "Find")
+        find.addItem(withTitle: "Find…", action: #selector(TerminalView.showFind(_:)), keyEquivalent: "f")
+        find.addItem(withTitle: "Find Next", action: #selector(TerminalView.findNextMatch(_:)), keyEquivalent: "g")
+        find.addItem(withTitle: "Find Previous", action: #selector(TerminalView.findPreviousMatch(_:)), keyEquivalent: "G")
+        find.addItem(withTitle: "Use Selection for Find", action: #selector(TerminalView.findSelection(_:)), keyEquivalent: "e")
+        edit.addItem(withTitle: "Find", action: nil, keyEquivalent: "").submenu = find
+        edit.addItem(.separator())
+        edit.addItem(withTitle: "Clear Buffer", action: #selector(TerminalView.clearBuffer(_:)), keyEquivalent: "k")
 
         let view = NSMenu(title: "View")
         let themes = NSMenu(title: "Theme")
@@ -401,6 +423,14 @@ public final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuItemValidati
         }
         let toggle = view.addItem(withTitle: "Hide Tabs", action: #selector(toggleTabSidebar(_:)), keyEquivalent: "s")
         toggle.keyEquivalentModifierMask = [.control, .command]
+        view.addItem(.separator())
+        view.addItem(withTitle: "Bigger", action: #selector(TerminalView.makeTextBigger(_:)), keyEquivalent: "+")
+        // ⌘= as well, since + needs Shift on most keyboards.
+        let bigger = view.addItem(withTitle: "Bigger", action: #selector(TerminalView.makeTextBigger(_:)), keyEquivalent: "=")
+        bigger.isHidden = true
+        bigger.allowsKeyEquivalentWhenHidden = true
+        view.addItem(withTitle: "Smaller", action: #selector(TerminalView.makeTextSmaller(_:)), keyEquivalent: "-")
+        view.addItem(withTitle: "Actual Size", action: #selector(TerminalView.makeTextActualSize(_:)), keyEquivalent: "0")
 
         let window = NSMenu(title: "Window")
         window.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
