@@ -1,3 +1,8 @@
 /target
 **/*.rs.bk
 .DS_Store
+
+# Swift port
+/swift/.build/
+/swift/Vendor/
+/swift/.swiftpm/
