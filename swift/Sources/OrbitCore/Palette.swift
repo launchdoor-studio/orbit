@@ -31,6 +31,7 @@ public struct TerminalConfig: Sendable {
     /// Row height as a multiple of the font size, as botttle measured it.
     public var lineHeight: Double = 1.4
     public var ligatures = true
+    public var thickerText = true
     public var cursorShape: Settings.CursorShape = .block
     /// Overrides the palette's background.
     public var background: UInt32?
@@ -71,6 +72,11 @@ public struct TerminalConfig: Sendable {
         ]
         let adjust = Int(((lineHeight / Self.naturalLineHeight) - 1) * 100)
         if adjust != 0 { lines.append("adjust-cell-height = \(adjust)%") }
+        if thickerText {
+            // Ghostty's full strength reads as bold; this is nearer iTerm2.
+            lines.append("font-thicken = true")
+            lines.append("font-thicken-strength = 160")
+        }
         if !ligatures {
             lines.append("font-feature = -calt")
             lines.append("font-feature = -liga")

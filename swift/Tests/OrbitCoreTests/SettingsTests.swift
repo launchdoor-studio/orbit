@@ -126,3 +126,17 @@ import Testing
     let unknown = try JSONDecoder().decode(Settings.self, from: Data(#"{"tabPlacement":"bottom"}"#.utf8))
     #expect(unknown.tabPlacement == .top)
 }
+
+@Test func panesAreNotDimmedAndTextIsThickerByDefault() throws {
+    let settings = try JSONDecoder().decode(Settings.self, from: Data(#"{"version":1,"theme":"Orbit Light"}"#.utf8))
+    #expect(settings.dimInactivePanes == false)
+    #expect(settings.thickerText == true)
+    #expect(settings.terminalConfig.ghosttyConfig.contains("font-thicken = true\nfont-thicken-strength = 160\n"))
+
+    var thin = settings
+    thin.thickerText = false
+    thin.dimInactivePanes = true
+    #expect(!thin.terminalConfig.ghosttyConfig.contains("font-thicken"))
+    let saved = try JSONDecoder().decode(Settings.self, from: JSONEncoder().encode(thin))
+    #expect(saved.dimInactivePanes && !saved.thickerText)
+}

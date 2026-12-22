@@ -7,7 +7,9 @@ import Foundation
 public enum Identity {
     public static let name = "orbit"
     public static let bundleID = "dev.orbit"
-    public static let version = "0.1.4"
+    public static let version = "0.1.5"
+    /// The Ghostty release libghostty is built from (scripts/build-libghostty.sh).
+    public static let ghosttyVersion = "1.3.1"
 
     /// Environment variables orbit sets in every session.
     public enum Environment {

@@ -29,8 +29,12 @@ public struct LoginShell: Equatable, Sendable {
             environment[Identity.Environment.controlSocket] =
                 runtimeDirectory + "/" + RuntimeDirectory.controlSocketName
         }
-        environment["TERM_PROGRAM"] = Identity.name
-        environment["TERM_PROGRAM_VERSION"] = Identity.version
+        // Programs look at TERM_PROGRAM to learn what the terminal can do,
+        // images among it (Codex, for one, needs it to show them). The
+        // terminal is libghostty, so orbit answers as Ghostty does;
+        // ORBIT_SESSION still tells a script it runs in orbit.
+        environment["TERM_PROGRAM"] = "ghostty"
+        environment["TERM_PROGRAM_VERSION"] = Identity.ghosttyVersion
         environment["COLORTERM"] = "truecolor"
         injectShellIntegration(shell: shell, into: &environment)
 

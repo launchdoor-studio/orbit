@@ -98,6 +98,9 @@ private struct AppearancePane: View {
                     ColorPicker("Background", selection: backgroundColor, supportsOpacity: false)
                 }
             }
+            Section("Panes") {
+                Toggle("Dim panes that don't have focus", isOn: settings.binding(\.dimInactivePanes))
+            }
             Section("Theme") {
                 ForEach(Palette.all, id: \.name) { palette in
                     ThemeRow(palette: palette, selected: settings.current.theme == palette.name)
@@ -168,7 +171,7 @@ private struct ThemeRow: View {
 
 private struct TextPane: View {
     var settings = AppSettings.shared
-    private static let builtIn = "JetBrains Mono (built in)"
+    private static let builtIn = Fonts.builtIn
     @State private var families: [String] = []
 
     var body: some View {
@@ -197,6 +200,7 @@ private struct TextPane: View {
                     }
                 }
                 Toggle("Ligatures", isOn: settings.binding(\.ligatures))
+                Toggle("Thicker text", isOn: settings.binding(\.thickerText))
             }
             Section("Cursor") {
                 Picker("Shape", selection: settings.binding(\.cursorShape)) {
@@ -210,7 +214,7 @@ private struct TextPane: View {
         .formStyle(.grouped)
         .frame(width: paneWidth)
         .fixedSize(horizontal: false, vertical: true)
-        .onAppear { if families.isEmpty { families = Self.monospacedFamilies() } }
+        .onAppear { if families.isEmpty { families = Fonts.monospacedFamilies() } }
     }
 
     private var family: Binding<String> {
@@ -222,6 +226,11 @@ private struct TextPane: View {
         Binding(get: { settings.current.fontSize },
                 set: { size in settings.update { $0.fontSize = min(max(size.rounded(), 6), 72) } })
     }
+
+}
+
+enum Fonts {
+    static let builtIn = "JetBrains Mono (built in)"
 
     /// Installed families whose regular face is fixed-pitch.
     static func monospacedFamilies() -> [String] {

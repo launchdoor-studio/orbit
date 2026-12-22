@@ -17,6 +17,8 @@ public struct Settings: Codable, Equatable, Sendable {
     /// Row height as a multiple of the font size.
     public var lineHeight: Double = 1.4
     public var ligatures = true
+    /// Heavier glyph strokes, closer to how iTerm2 and Terminal draw text.
+    public var thickerText = true
     public var cursorShape: CursorShape = .block
     /// Overrides the theme's background, as `#rrggbb`.
     public var background: String?
@@ -28,6 +30,8 @@ public struct Settings: Codable, Equatable, Sendable {
     /// shift-enter sends ESC CR, which coding CLIs read as a newline.
     public var shiftEnterNewline = true
     public var copyOnSelect = true
+    /// Veil the panes of a split that don't have focus.
+    public var dimInactivePanes = false
     /// Where a window's tabs are: a bar along the top, or a list down the
     /// left or right side.
     public var tabPlacement: TabPlacement = .top
@@ -53,6 +57,8 @@ public struct Settings: Codable, Equatable, Sendable {
     }
 
     public static let sidebarWidths: ClosedRange<Double> = 160...420
+    /// The opacities the command palette offers.
+    public static let opacityPresets: [Double] = [1.0, 0.95, 0.9, 0.85, 0.8, 0.75, 0.7, 0.6, 0.5, 0.4, 0.3]
 
     public init() {}
 
@@ -82,6 +88,7 @@ public struct Settings: Codable, Equatable, Sendable {
         fontSize = value(.fontSize, defaults.fontSize)
         lineHeight = value(.lineHeight, defaults.lineHeight)
         ligatures = value(.ligatures, defaults.ligatures)
+        thickerText = value(.thickerText, defaults.thickerText)
         cursorShape = value(.cursorShape, defaults.cursorShape)
         background = value(.background, defaults.background)
         opacity = value(.opacity, defaults.opacity)
@@ -89,6 +96,7 @@ public struct Settings: Codable, Equatable, Sendable {
         pasteImages = value(.pasteImages, defaults.pasteImages)
         shiftEnterNewline = value(.shiftEnterNewline, defaults.shiftEnterNewline)
         copyOnSelect = value(.copyOnSelect, defaults.copyOnSelect)
+        dimInactivePanes = value(.dimInactivePanes, defaults.dimInactivePanes)
         tabPlacement = value(.tabPlacement, defaults.tabPlacement)
         sidebarWidth = min(max(value(.sidebarWidth, defaults.sidebarWidth), Self.sidebarWidths.lowerBound),
                            Self.sidebarWidths.upperBound)
@@ -132,6 +140,7 @@ public struct Settings: Codable, Equatable, Sendable {
         config.fontSize = fontSize
         config.lineHeight = lineHeight
         config.ligatures = ligatures
+        config.thickerText = thickerText
         config.cursorShape = cursorShape
         config.background = background.flatMap { UInt32($0.dropFirst(), radix: 16) }
         config.opacity = opacity
