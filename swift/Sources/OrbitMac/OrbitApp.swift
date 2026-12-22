@@ -208,6 +208,8 @@ public final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuItemValidati
         current.selectTab(at: sender.tag == 9 ? current.strip.items.count - 1 : sender.tag - 1)
     }
 
+    @objc func renameTab(_ sender: Any?) { current?.beginRenaming() }
+
     @objc func placeTabs(_ sender: NSMenuItem) {
         guard let placement = sender.representedObject as? String,
               let value = OrbitCore.Settings.TabPlacement(rawValue: placement) else { return }
@@ -447,6 +449,8 @@ public final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuItemValidati
         controlShiftTab.keyEquivalentModifierMask = [.control, .shift]
         controlShiftTab.isHidden = true
         controlShiftTab.allowsKeyEquivalentWhenHidden = true
+        window.addItem(withTitle: "Rename Tab…", action: #selector(renameTab(_:)), keyEquivalent: "I")
+        window.addItem(.separator())
         for number in 1...9 {
             let item = window.addItem(withTitle: number == 9 ? "Select Last Tab" : "Select Tab \(number)",
                                       action: #selector(selectNumberedTab(_:)), keyEquivalent: "\(number)")

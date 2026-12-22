@@ -31,11 +31,15 @@ public struct TabLayout: Codable, Equatable, Sendable {
     public var title: String?
     /// The tab's panes, when it is split.
     public var panes: PaneTree?
-    public init(session: String, workingDirectory: String?, title: String?, panes: PaneTree? = nil) {
+    /// A name you gave the tab, shown in place of its shell's title.
+    public var name: String?
+    public init(session: String, workingDirectory: String?, title: String?, panes: PaneTree? = nil,
+                name: String? = nil) {
         self.session = session
         self.workingDirectory = workingDirectory
         self.title = title
         self.panes = panes
+        self.name = name
     }
 
     /// The panes to open: the saved split, or the one pane.

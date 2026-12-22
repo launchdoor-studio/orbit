@@ -120,6 +120,7 @@ any Mac without a warning.
 | Keys | Action |
 | --- | --- |
 | `⌘N` / `⌘T` | New window / new tab |
+| `⌘⇧I` | Rename the tab (or double-click it); an empty name goes back to the shell's title |
 | `⌘W` | Close the pane, which closes the tab with its last pane |
 | `⌘⇧W` | Close the window |
 | `⌘Z` | Reopen what you just closed |

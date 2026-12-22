@@ -10,6 +10,8 @@ final class TabStrip {
     struct Item: Identifiable, Equatable {
         let id: String
         var title: String
+        /// What the shell calls it, shown faintly while you rename it.
+        var automaticTitle = ""
     }
 
     var items: [Item] = []
@@ -23,12 +25,18 @@ final class TabStrip {
     var barHeight: CGFloat = 38
     /// The window's opacity; the tabs' backgrounds follow it.
     var opacity: Double = 1
+    /// The tab whose name is being edited.
+    var renaming: String?
 
     @ObservationIgnored var select: (String) -> Void = { _ in }
     @ObservationIgnored var close: (String) -> Void = { _ in }
     @ObservationIgnored var newTab: () -> Void = {}
     @ObservationIgnored var move: (String, String) -> Void = { _, _ in }
     @ObservationIgnored var toggleSidebar: () -> Void = {}
+    /// Renaming ended: the new name, or nil to keep the old one.
+    @ObservationIgnored var rename: (String, String?) -> Void = { _, _ in }
+    /// Double-clicking a tab, or Rename Tab… in its menu.
+    @ObservationIgnored var beginRenaming: (String) -> Void = { _ in }
 
     var selectedTitle: String { items.first { $0.id == selected }?.title ?? "" }
 }
@@ -119,19 +127,25 @@ struct TabChip: View {
     let vertical: Bool
     @State private var hovering = false
 
+    private var renaming: Bool { strip.renaming == item.id }
+
     var body: some View {
         let look = TabLook(palette: strip.palette)
         let selected = strip.selected == item.id
         HStack(spacing: vertical ? 9 : 7) {
             TabIcon(look: look, size: vertical ? 17 : 15)
-            Text(item.title.isEmpty ? "Shell" : item.title)
-                .font(.system(size: vertical ? 13 : 12, weight: selected ? .medium : .regular))
-                .foregroundStyle(look.text.opacity(selected ? 0.95 : 0.62))
-                .lineLimit(1)
-                .truncationMode(.tail)
+            if renaming {
+                TabNameField(item: item, strip: strip, look: look, size: vertical ? 13 : 12)
+            } else {
+                Text(item.title.isEmpty ? "Shell" : item.title)
+                    .font(.system(size: vertical ? 13 : 12, weight: selected ? .medium : .regular))
+                    .foregroundStyle(look.text.opacity(selected ? 0.95 : 0.62))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
             Spacer(minLength: 0)
             CloseMark(look: look) { strip.close(item.id) }
-                .opacity(hovering ? 1 : 0)
+                .opacity(hovering && !renaming ? 1 : 0)
         }
         .padding(.leading, vertical ? 9 : 9)
         .padding(.trailing, 5)
@@ -148,19 +162,74 @@ struct TabChip: View {
         .shadow(color: .black.opacity(selected ? 0.18 : 0), radius: 1.5, y: 0.5)
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
-        .onTapGesture { strip.select(item.id) }
-        .contextMenu {
-            Button("New Tab") { strip.newTab() }
-            Divider()
-            Button("Close Tab") { strip.close(item.id) }
-        }
-        .onDrag { NSItemProvider(object: item.id as NSString) }
-        .onDrop(of: [UTType.text], delegate: TabDrop(target: item.id, strip: strip))
+        .modifier(TabGestures(item: item, strip: strip, enabled: !renaming))
         .help(item.title)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(item.title.isEmpty ? "Shell" : item.title)
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction { strip.select(item.id) }
+    }
+}
+
+/// A tab's clicks, menu and dragging; off while you rename it, so a drag
+/// in its name selects text rather than moving the tab.
+private struct TabGestures: ViewModifier {
+    let item: TabStrip.Item
+    let strip: TabStrip
+    let enabled: Bool
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content
+                // The single click selects at once; a second one renames.
+                .gesture(TapGesture(count: 2).onEnded { strip.beginRenaming(item.id) })
+                .simultaneousGesture(TapGesture().onEnded { strip.select(item.id) })
+                .contextMenu {
+                    Button("New Tab") { strip.newTab() }
+                    Button("Rename Tab…") { strip.beginRenaming(item.id) }
+                    Divider()
+                    Button("Close Tab") { strip.close(item.id) }
+                }
+                .onDrag { NSItemProvider(object: item.id as NSString) }
+                .onDrop(of: [UTType.text], delegate: TabDrop(target: item.id, strip: strip))
+        } else {
+            content
+        }
+    }
+}
+
+/// Editing a tab's name in place. Return or clicking away keeps it, Escape
+/// leaves it as it was; emptied, the tab goes back to its shell's title,
+/// which shows faintly in the empty field.
+private struct TabNameField: View {
+    let item: TabStrip.Item
+    let strip: TabStrip
+    let look: TabLook
+    let size: CGFloat
+    @State private var text = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        TextField("", text: $text,
+                  prompt: Text(item.automaticTitle.isEmpty ? "Shell" : item.automaticTitle)
+                      .foregroundStyle(look.text.opacity(0.35)))
+            .textFieldStyle(.plain)
+            .font(.system(size: size, weight: .medium))
+            .foregroundStyle(look.text.opacity(0.95))
+            .focused($focused)
+            .onSubmit { finish(text) }
+            .onExitCommand { finish(nil) }
+            .onChange(of: focused) { _, now in if !now { finish(text) } }
+            .onAppear {
+                text = item.title
+                DispatchQueue.main.async { focused = true }
+            }
+            .accessibilityLabel("Tab name")
+    }
+
+    private func finish(_ name: String?) {
+        guard strip.renaming == item.id else { return }
+        strip.rename(item.id, name)
     }
 }
 
@@ -259,10 +328,16 @@ struct TerminalHeader: View {
                 ChromeButton(symbol: "sidebar.left", help: "Show Tabs", look: look) { strip.toggleSidebar() }
             }
             TabIcon(look: look, size: 13)
-            Text(strip.selectedTitle.isEmpty ? "Shell" : strip.selectedTitle)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(look.text.opacity(0.8))
-                .lineLimit(1)
+            if showsToggle, let item = strip.items.first(where: { $0.id == strip.selected }),
+               strip.renaming == item.id {
+                TabNameField(item: item, strip: strip, look: look, size: 12)
+            } else {
+                Text(strip.selectedTitle.isEmpty ? "Shell" : strip.selectedTitle)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(look.text.opacity(0.8))
+                    .lineLimit(1)
+                    .onTapGesture(count: 2) { if let id = strip.selected { strip.beginRenaming(id) } }
+            }
             Spacer(minLength: 0)
             if showsToggle {
                 ChromeButton(symbol: "plus", help: "New Tab", look: look) { strip.newTab() }
