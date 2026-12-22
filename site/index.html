@@ -184,7 +184,6 @@
   @media (max-width: 760px) { .mock-body { grid-template-columns: 1fr; } .mock-pane.side { display: none; } }
   @media (max-width: 560px) { .mock-win { grid-template-columns: 1fr; } .mock-side { display: none; } }
   .mock-pane { position: relative; border: 1px solid var(--m-line); border-radius: 4px; padding: 11px 13px; overflow-x: auto; }
-  .mock-pane:not(.focused) pre { opacity: .62; }
   .mock-pane pre { margin: 0; color: var(--m-text); font: inherit; }
   .mock-pane .thumb { position: absolute; right: 3px; top: 38%; width: 3px; height: 22%; border-radius: 2px; background: var(--m-muted); opacity: .5; }
   .sel { background: color-mix(in srgb, var(--m-accent) 32%, transparent); }
@@ -480,6 +479,7 @@ botttleSettingsCarryOver ...... <span class="g">✔</span>
           <tr><td><kbd>⌘+</kbd> <kbd>⌘-</kbd> <kbd>⌘0</kbd></td><td>Bigger, smaller, actual size</td></tr>
           <tr><td><kbd>⌃⌘S</kbd></td><td>Hide or show the tab list</td></tr>
           <tr><td><kbd>⌘C</kbd> <kbd>⌘V</kbd></td><td>Copy, paste — <kbd>⌃V</kbd> pastes an image as a path</td></tr>
+          <tr><td><kbd>⌘⇧P</kbd></td><td>Command palette — every command and setting, found by typing</td></tr>
           <tr><td><kbd>⌘,</kbd></td><td>Settings — tabs, theme, fonts, glass, cursor</td></tr>
           <tr><td><kbd>⌘</kbd> click</td><td>Open the link or path under the pointer</td></tr>
         </tbody>

@@ -72,6 +72,9 @@ import Testing
     #expect(shell.environment["XDG_DATA_DIRS"] == "/R/shell-integration:/usr/local/share:/usr/share")
     #expect(shell.environment["GHOSTTY_SHELL_INTEGRATION_XDG_DIR"] == "/R/shell-integration")
     #expect(shell.environment["ORBIT_SESSION"] == "s1")
+    // Programs such as Codex learn from TERM_PROGRAM that images work.
+    #expect(shell.environment["TERM_PROGRAM"] == "ghostty")
+    #expect(shell.environment["TERM_PROGRAM_VERSION"] == Identity.ghosttyVersion)
     #expect(shell.environment["ORBIT_CONTROL_SOCKET"] == "/tmp/orbit-501/control.sock")
     #expect(shell.environment["PWD"] == nil)
     #expect(shell.environment["SHLVL"] == nil)

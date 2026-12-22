@@ -196,7 +196,7 @@ final class TerminalTab {
 }
 
 /// Lays a tab's panes out, with a hairline between them that can be
-/// dragged, and dims every pane but the focused one, as iTerm2 does.
+/// dragged; if asked, it dims every pane but the focused one, as iTerm2 can.
 @MainActor
 final class PaneContainerView: NSView {
     static let gap: CGFloat = 1
@@ -215,6 +215,10 @@ final class PaneContainerView: NSView {
     /// see-through terminal shows the desktop, not a solid fill behind it.
     var opacity: Double = AppSettings.shared.current.opacity {
         didSet { applyPalette() }
+    }
+    /// Veil the panes without focus (a setting, off by default).
+    var dimsInactive: Bool = AppSettings.shared.current.dimInactivePanes {
+        didSet { if dimsInactive != oldValue { needsLayout = true } }
     }
     var onRatio: ([Bool], Double) -> Void = { _, _ in }
 
@@ -293,11 +297,12 @@ final class PaneContainerView: NSView {
         }
 
         // Dim the panes without focus.
-        for (session, dim) in dims where views[session] == nil || !split {
+        let dimming = split && dimsInactive
+        for (session, dim) in dims where views[session] == nil || !dimming {
             dim.removeFromSuperview()
             dims[session] = nil
         }
-        if split {
+        if dimming {
             for (session, view) in views {
                 let dim = dims[session] ?? {
                     let dim = PaneDimView()

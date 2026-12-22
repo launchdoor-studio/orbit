@@ -210,6 +210,115 @@ public final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuItemValidati
 
     @objc func renameTab(_ sender: Any?) { current?.beginRenaming() }
 
+    // MARK: Command palette
+
+    @objc func showCommandPalette(_ sender: Any?) {
+        guard let window = current?.window ?? NSApp.mainWindow else { return }
+        CommandPalette.shared.toggle(over: window, items: paletteItems(), palette: AppSettings.shared.current.palette)
+    }
+
+    /// Everything the palette lists: the commands, then every setting.
+    private func paletteItems() -> [PaletteItem] {
+        let settings = AppSettings.shared.current
+        let split = current?.selectedTab?.isSplit ?? false
+        let manyTabs = (current?.strip.items.count ?? 0) > 1
+        /// Sends an action down the responder chain, to the focused terminal.
+        func send(_ action: Selector) -> () -> Void { { NSApp.sendAction(action, to: nil, from: nil) } }
+        func command(_ category: String, _ title: String, _ shortcut: String?, keywords: String = "",
+                     _ run: @escaping () -> Void) -> PaletteItem {
+            PaletteItem(id: "\(category).\(title)", category: category, title: title, shortcut: shortcut,
+                        keywords: keywords, action: .run(run))
+        }
+        func toggle(_ title: String, _ key: WritableKeyPath<OrbitCore.Settings, Bool>, keywords: String = "",
+                    enabled: Bool = true) -> PaletteItem? {
+            guard enabled else { return nil }
+            return PaletteItem(id: "setting.\(title)", category: "Setting", title: title,
+                               detail: settings[keyPath: key] ? "On" : "Off", keywords: keywords + " toggle",
+                               action: .run { AppSettings.shared.update { $0[keyPath: key].toggle() } })
+        }
+        func choice<Value: Equatable>(_ title: String, _ key: WritableKeyPath<OrbitCore.Settings, Value>,
+                                      _ values: [(String, Value)], keywords: String = "", preview: Bool = true) -> PaletteItem {
+            let current = settings[keyPath: key]
+            return PaletteItem(id: "setting.\(title)", category: "Setting", title: title,
+                               detail: values.first { $0.1 == current }?.0, keywords: keywords,
+                               action: .choose(preview: preview) {
+                                   values.map { name, value in
+                                       PaletteOption(title: name, isCurrent: value == current,
+                                                     apply: { AppSettings.shared.update { $0[keyPath: key] = value } })
+                                   }
+                               })
+        }
+
+        let items: [PaletteItem?] = [
+            command("Tab", "New Tab", "⌘T") { [weak self] in self?.newTab(nil) },
+            command("Window", "New Window", "⌘N") { [weak self] in self?.newWindow(nil) },
+            command("Tab", "Rename Tab…", "⇧⌘I", keywords: "title name") { [weak self] in self?.renameTab(nil) },
+            manyTabs ? command("Tab", "Show Next Tab", "⇧⌘]") { [weak self] in self?.nextTab(nil) } : nil,
+            manyTabs ? command("Tab", "Show Previous Tab", "⇧⌘[") { [weak self] in self?.previousTab(nil) } : nil,
+            command("Tab", "Close Tab", nil) { [weak self] in self?.closeTab(nil) },
+            closed.isEmpty ? nil : command("Tab", "Undo Close \(closed.last?.what ?? "")", "⌘Z", keywords: "reopen") {
+                [weak self] in self?.reopenClosed(nil)
+            },
+            command("Pane", "Split Side by Side", "⌘D", keywords: "vertical") { [weak self] in self?.splitSideBySide(nil) },
+            command("Pane", "Split Top and Bottom", "⇧⌘D", keywords: "horizontal") { [weak self] in self?.splitStacked(nil) },
+            split ? command("Pane", "Next Pane", "⌘]") { [weak self] in self?.nextPane(nil) } : nil,
+            split ? command("Pane", "Previous Pane", "⌘[") { [weak self] in self?.previousPane(nil) } : nil,
+            split ? command("Pane", "Maximize Pane", "⇧⌘↩", keywords: "zoom") { [weak self] in self?.toggleZoom(nil) } : nil,
+            split ? command("Pane", "Make Panes Equal", "⌃⌘=") { [weak self] in self?.equalizePanes(nil) } : nil,
+            command("Pane", "Close Pane", "⌘W") { [weak self] in self?.closePane(nil) },
+            command("Terminal", "Find…", "⌘F", keywords: "search", send(#selector(TerminalView.showFind(_:)))),
+            command("Terminal", "Clear Buffer", "⌘K", keywords: "scrollback reset", send(#selector(TerminalView.clearBuffer(_:)))),
+            command("Terminal", "Make Text Bigger", "⌘+", keywords: "zoom font size", send(#selector(TerminalView.makeTextBigger(_:)))),
+            command("Terminal", "Make Text Smaller", "⌘-", keywords: "zoom font size", send(#selector(TerminalView.makeTextSmaller(_:)))),
+            command("Terminal", "Actual Size", "⌘0", keywords: "zoom font size reset", send(#selector(TerminalView.makeTextActualSize(_:)))),
+
+            PaletteItem(id: "setting.Theme", category: "Setting", title: "Theme", detail: settings.theme,
+                        keywords: "colors colours dark light appearance",
+                        action: .choose(preview: true) {
+                            Palette.all.map { palette in
+                                PaletteOption(title: palette.name, detail: palette.appearance == .dark ? "Dark" : "Light",
+                                              isCurrent: palette.name == settings.theme,
+                                              apply: { AppSettings.shared.update { $0.choose(theme: palette.name) } })
+                            }
+                        }),
+            // Today's opacity is listed too, in its place, if it isn't a preset.
+            choice("Opacity", \.opacity, Set(OrbitCore.Settings.opacityPresets + [settings.opacity]).sorted(by: >)
+                       .map { ("\(Int(($0 * 100).rounded()))%", $0) },
+                   keywords: "transparency transparent see-through window"),
+            toggle("Blur Behind the Window", \.blur, keywords: "transparency", enabled: settings.opacity < 1),
+            settings.background == nil ? nil :
+                PaletteItem(id: "setting.background", category: "Setting", title: "Use the Theme's Background",
+                            detail: settings.background, keywords: "custom colour color",
+                            action: .run { AppSettings.shared.update { $0.background = nil } }),
+            PaletteItem(id: "setting.Font", category: "Setting", title: "Font", detail: settings.fontFamily ?? "JetBrains Mono",
+                        keywords: "family typeface",
+                        action: .choose(preview: true) {
+                            ([nil] + Fonts.monospacedFamilies().map(Optional.some)).map { family in
+                                PaletteOption(title: family ?? Fonts.builtIn, isCurrent: family == settings.fontFamily,
+                                              apply: { AppSettings.shared.update { $0.fontFamily = family } })
+                            }
+                        }),
+            choice("Font Size", \.fontSize, (9...28).map { ("\($0) pt", Double($0)) }, keywords: "text"),
+            choice("Line Height", \.lineHeight, stride(from: 1.0, through: 2.0, by: 0.1).map { (String(format: "%.1f", $0), ($0 * 10).rounded() / 10) },
+                   keywords: "spacing row"),
+            toggle("Thicker Text", \.thickerText, keywords: "font bold weight strokes"),
+            toggle("Ligatures", \.ligatures, keywords: "font"),
+            choice("Cursor Shape", \.cursorShape, [("Block", .block), ("Bar", .bar), ("Underline", .underline)]),
+            choice("Tab Position", \.tabPlacement, [("Top", .top), ("Left", .left), ("Right", .right)],
+                   keywords: "tabs sidebar placement", preview: false),
+            toggle(settings.sidebarCollapsed ? "Show Tab List" : "Hide Tab List", \.sidebarCollapsed,
+                   keywords: "sidebar tabs", enabled: settings.tabPlacement != .top),
+            toggle("Dim Panes Without Focus", \.dimInactivePanes, keywords: "inactive split fade"),
+            toggle("Copy on Select", \.copyOnSelect, keywords: "clipboard selection"),
+            toggle("Paste Images as File Paths", \.pasteImages, keywords: "clipboard screenshot"),
+            toggle("Shift-Return Types a Newline", \.shiftEnterNewline, keywords: "enter"),
+            toggle("Ask Before Closing Something Running", \.confirmClosingRunning, keywords: "confirm"),
+            toggle("Ask Before Ending All Sessions", \.confirmEndingAll, keywords: "confirm quit"),
+            command("Setting", "Open Settings…", "⌘,", keywords: "preferences") { [weak self] in self?.showSettings(nil) },
+        ]
+        return items.compactMap { $0 }
+    }
+
     @objc func placeTabs(_ sender: NSMenuItem) {
         guard let placement = sender.representedObject as? String,
               let value = OrbitCore.Settings.TabPlacement(rawValue: placement) else { return }
@@ -411,6 +520,8 @@ public final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuItemValidati
         edit.addItem(withTitle: "Clear Buffer", action: #selector(TerminalView.clearBuffer(_:)), keyEquivalent: "k")
 
         let view = NSMenu(title: "View")
+        view.addItem(withTitle: "Command Palette…", action: #selector(showCommandPalette(_:)), keyEquivalent: "P")
+        view.addItem(.separator())
         let themes = NSMenu(title: "Theme")
         for palette in Palette.all {
             themes.addItem(withTitle: palette.name, action: #selector(chooseTheme(_:)), keyEquivalent: "")

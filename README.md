@@ -44,8 +44,9 @@ splits, settings, and a small background service that keeps your shells running.
 **Panes**
 
 - Split side by side (`⌘D`) or top and bottom (`⌘⇧D`), to any depth.
-- Move between panes with `⌘⌥` and the arrows, or `⌘]` and `⌘[`. The panes
-  you're not in step back slightly, so you can see where your typing goes.
+- Move between panes with `⌘⌥` and the arrows, or `⌘]` and `⌘[`. Every pane
+  is drawn at full strength; if you'd rather the ones you're not in step back,
+  turn on **Dim panes that don't have focus** in Settings.
 - Drag a divider to resize, or double-click it to even the split. `⌃⌘` with the
   arrows moves a divider from the keyboard, and `⌃⌘=` makes every pane equal.
 - `⌘⇧↩` maximizes a pane, and pressing it again brings the others back.
@@ -73,6 +74,9 @@ splits, settings, and a small background service that keeps your shells running.
 - Dropping a file on a pane types its path. `⌘`-click opens links and file
   paths.
 - Selecting text copies it. This can be turned off.
+- Programs that show pictures, such as Codex, draw them in orbit: it answers to
+  `TERM_PROGRAM=ghostty`, since its terminal is libghostty, which speaks the
+  Kitty image protocol. `ORBIT_SESSION` still tells a script it runs in orbit.
 - `⌘F` finds text in the scrollback. Every match is highlighted and the bar
   counts them ("3 of 12").
 
@@ -82,7 +86,8 @@ splits, settings, and a small background service that keeps your shells running.
   OpenCode and VS Code. Themes switch live.
 - Window opacity and background blur, and an optional custom background colour.
 - Any monospaced font, with line height and ligatures. JetBrains Mono is built
-  in.
+  in. Text is drawn a little heavier than Ghostty's default, nearer iTerm2;
+  **Thicker text** turns that off.
 - New panes open from their divider and closed ones fold away. Turning on
   Reduce Motion in macOS settings turns these animations off.
 
@@ -142,6 +147,7 @@ any Mac without a warning.
 | `⌃V` | Paste a clipboard image as a file path |
 | `⇧↩` | Newline instead of send |
 | `⌘`-click | Open the link or path under the pointer |
+| `⌘⇧P` | Command palette: every command and setting, found by typing |
 | `⌘,` | Settings |
 
 Every other key goes straight to the program, including `ctrl-c`, `ctrl-d` and
@@ -149,7 +155,10 @@ Every other key goes straight to the program, including `ctrl-c`, `ctrl-d` and
 
 ## Settings
 
-`⌘,` opens Settings, with three panes: General, Appearance and Text. Changes
+`⌘⇧P` opens the command palette, which lists every setting with its value:
+pick one to flip it or to choose from its values, which preview as you move
+through them (Escape puts it back). `⌘,` opens Settings, with three panes:
+General, Appearance and Text. Changes
 apply as you make them and are saved to `~/.config/orbit/settings.json` (or
 under `XDG_CONFIG_HOME`), a plain JSON file you can also edit by hand.
 
@@ -160,6 +169,7 @@ under `XDG_CONFIG_HOME`), a plain JSON file you can also edit by hand.
 | `fontSize` | `13` | 6–72 |
 | `lineHeight` | `1.4` | 0.8–2.0, as a multiple of the font size |
 | `ligatures` | `true` | |
+| `thickerText` | `true` | Heavier strokes, nearer iTerm2 |
 | `cursorShape` | `"block"` | `"block"`, `"bar"` or `"underline"` |
 | `background` | none | `"#rrggbb"` to replace the theme's background |
 | `opacity` | `1.0` | 0.3–1.0 |
@@ -168,6 +178,7 @@ under `XDG_CONFIG_HOME`), a plain JSON file you can also edit by hand.
 | `sidebarWidth` | `230` | 160–420 |
 | `sidebarCollapsed` | `false` | |
 | `copyOnSelect` | `true` | |
+| `dimInactivePanes` | `false` | Veil the panes of a split that don't have focus |
 | `pasteImages` | `true` | `ctrl-v` pastes a clipboard image as a path |
 | `shiftEnterNewline` | `true` | |
 | `confirmClosingRunning` | `true` | Ask before closing a running program |

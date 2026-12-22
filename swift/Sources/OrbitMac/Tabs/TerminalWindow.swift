@@ -76,6 +76,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate {
         tab.onPaneExit = { [weak self] session in self?.closePane(session, in: id, sessionEnded: true) }
         tab.container.palette = strip.palette
         tab.container.opacity = strip.opacity
+        tab.container.dimsInactive = AppSettings.shared.current.dimInactivePanes
         let position = index ?? tabs.firstIndex { $0.id == strip.selected }.map { $0 + 1 } ?? tabs.count
         tabs.insert(tab, at: position)
         strip.items.insert(TabStrip.Item(id: id, title: tab.title, automaticTitle: tab.automaticTitle), at: position)
@@ -223,6 +224,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate {
         for tab in tabs {
             tab.container.palette = settings.palette
             tab.container.opacity = settings.opacity
+            tab.container.dimsInactive = settings.dimInactivePanes
         }
         content.sidebarWidth = settings.sidebarWidth
         content.needsLayout = true

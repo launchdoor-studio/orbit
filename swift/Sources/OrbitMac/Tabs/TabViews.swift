@@ -54,6 +54,27 @@ struct TabLook {
         return Color(nsColor: ground.blended(withFraction: 0.045, of: mix) ?? ground)
     }
     var green: Color { Color(nsColor: NSColor(rgb: palette.ansi[2])) }
+    /// The tab icon's prompt: the theme's green where it reads clearly on
+    /// the bar (4.5:1, for small text), else the green taken toward the
+    /// text colour until it does; light themes' greens are often too pale.
+    var promptColor: Color {
+        let ground = chromeRGB
+        var color = palette.ansi[2]
+        for step in 1...4 where Contrast.ratio(color, ground) < 4.5 {
+            color = Self.mix(palette.ansi[2], palette.foreground, Double(step) / 4)
+        }
+        return Color(nsColor: NSColor(rgb: color))
+    }
+    private var chromeRGB: UInt32 {
+        Self.mix(palette.background, palette.appearance == .dark ? 0xffffff : 0x000000, 0.045)
+    }
+    static func mix(_ a: UInt32, _ b: UInt32, _ t: Double) -> UInt32 {
+        func channel(_ shift: UInt32) -> UInt32 {
+            let x = Double((a >> shift) & 0xff), y = Double((b >> shift) & 0xff)
+            return UInt32((x + (y - x) * t).rounded()) << shift
+        }
+        return channel(16) | channel(8) | channel(0)
+    }
     func fill(selected: Bool, hovering: Bool) -> Color {
         selected ? text.opacity(0.11) : hovering ? text.opacity(0.055) : .clear
     }
@@ -66,11 +87,15 @@ struct TabIcon: View {
 
     var body: some View {
         RoundedRectangle(cornerRadius: size * 0.26, style: .continuous)
-            .fill(look.text.opacity(0.13))
+            .fill(look.text.opacity(look.palette.appearance == .dark ? 0.13 : 0.08))
+            .overlay(
+                RoundedRectangle(cornerRadius: size * 0.26, style: .continuous)
+                    .strokeBorder(look.text.opacity(look.palette.appearance == .dark ? 0 : 0.14), lineWidth: 0.5)
+            )
             .overlay(
                 Text(">_")
-                    .font(.system(size: size * 0.46, weight: .bold, design: .monospaced))
-                    .foregroundStyle(look.green)
+                    .font(.system(size: size * 0.5, weight: .heavy, design: .monospaced))
+                    .foregroundStyle(look.promptColor)
                     .offset(y: -size * 0.02)
             )
             .frame(width: size, height: size)
