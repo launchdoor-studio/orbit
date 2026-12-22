@@ -49,6 +49,8 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate {
         strip.close = { [weak self] id in self?.requestCloseTab(id) }
         strip.newTab = { [weak self] in self?.newTab() }
         strip.move = { [weak self] id, target in self?.move(id, before: target) }
+        strip.rename = { [weak self] id, name in self?.rename(id, to: name) }
+        strip.beginRenaming = { [weak self] id in self?.beginRenaming(id) }
         strip.toggleSidebar = { AppSettings.shared.update { $0.sidebarCollapsed.toggle() } }
         apply(AppSettings.shared.current)
     }
@@ -76,7 +78,7 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate {
         tab.container.opacity = strip.opacity
         let position = index ?? tabs.firstIndex { $0.id == strip.selected }.map { $0 + 1 } ?? tabs.count
         tabs.insert(tab, at: position)
-        strip.items.insert(TabStrip.Item(id: id, title: tab.title), at: position)
+        strip.items.insert(TabStrip.Item(id: id, title: tab.title, automaticTitle: tab.automaticTitle), at: position)
         content.add(tab.container)
         if select || strip.selected == nil { self.select(id) }
         onChange()
@@ -141,7 +143,27 @@ final class TerminalWindowController: NSWindowController, NSWindowDelegate {
         guard let tab = tabs.first(where: { $0.id == id }),
               let index = strip.items.firstIndex(where: { $0.id == id }) else { return }
         strip.items[index].title = tab.title
+        strip.items[index].automaticTitle = tab.automaticTitle
         if id == strip.selected { window?.title = tab.title.isEmpty ? Identity.name : tab.title }
+    }
+
+    /// Starts renaming a tab, in its chip (or the header over the terminal
+    /// when the side list is folded away).
+    func beginRenaming(_ id: String? = nil) {
+        guard let id = id ?? strip.selected, tabs.contains(where: { $0.id == id }) else { return }
+        if id != strip.selected { select(id) }
+        strip.renaming = id
+    }
+
+    /// Ends renaming: nil keeps the name as it was, an empty name goes back
+    /// to the shell's title. The terminal gets the keyboard back.
+    private func rename(_ id: String, to name: String?) {
+        strip.renaming = nil
+        if let name, let tab = tabs.first(where: { $0.id == id }) {
+            let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            tab.name = trimmed.isEmpty ? nil : trimmed
+        }
+        if let terminal = selectedTerminal { window?.makeFirstResponder(terminal) }
     }
 
     // MARK: Panes

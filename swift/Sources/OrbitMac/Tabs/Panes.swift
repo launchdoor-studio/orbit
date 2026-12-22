@@ -19,8 +19,14 @@ final class TerminalTab {
     /// A pane's shell ended by itself.
     var onPaneExit: (String) -> Void = { _ in }
 
+    /// A name you gave the tab; nil follows the focused pane's title.
+    var name: String? {
+        didSet { onTitle(); onChange() }
+    }
+
     /// Opens the panes of `layout`; nil if no terminal could start.
     init?(_ layout: TabLayout) {
+        name = layout.name
         tree = layout.tree
         focused = layout.tree.pane(layout.session) != nil ? layout.session : layout.tree.sessions[0]
         for pane in tree.panes {
@@ -38,7 +44,9 @@ final class TerminalTab {
     }
 
     var focusedView: TerminalView? { views[focused] }
-    var title: String { tree.pane(focused)?.title ?? "" }
+    /// What the tab shows: its name, or else what its shell calls it.
+    var title: String { name ?? automaticTitle }
+    var automaticTitle: String { tree.pane(focused)?.title ?? "" }
     var sessions: [String] { tree.sessions }
     var isSplit: Bool { tree.sessions.count > 1 }
 
@@ -183,7 +191,7 @@ final class TerminalTab {
         }
         let pane = saved.pane(focused)
         return TabLayout(session: focused, workingDirectory: pane?.workingDirectory, title: pane?.title,
-                         panes: isSplit ? saved : nil)
+                         panes: isSplit ? saved : nil, name: name)
     }
 }
 
