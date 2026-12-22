@@ -140,3 +140,16 @@ import Testing
     let saved = try JSONDecoder().decode(Settings.self, from: JSONEncoder().encode(thin))
     #expect(saved.dimInactivePanes && !saved.thickerText)
 }
+
+@Test func blurStrengthSetsTheBlurRadius() throws {
+    var settings = Settings()
+    #expect(settings.terminalConfig.ghosttyConfig.contains("background-blur = false\n"))
+    settings.blur = true
+    #expect(settings.blurStrength == 50)
+    #expect(settings.terminalConfig.ghosttyConfig.contains("background-blur = 50\n"))
+    settings.blurStrength = 85
+    #expect(settings.terminalConfig.ghosttyConfig.contains("background-blur = 85\n"))
+    // Out of range in the file is brought back in.
+    let loaded = try JSONDecoder().decode(Settings.self, from: Data(#"{"blur":true,"blurStrength":900}"#.utf8))
+    #expect(loaded.blurStrength == 100)
+}

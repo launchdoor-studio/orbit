@@ -84,7 +84,8 @@ splits, settings, and a small background service that keeps your shells running.
 
 - 12 themes, six families in light and dark: Orbit, Gruvbox, One, Cursor,
   OpenCode and VS Code. Themes switch live.
-- Window opacity and background blur, and an optional custom background colour.
+- Window opacity and background blur, with a blur strength from a light haze to
+  frosted glass, and an optional custom background colour.
 - Any monospaced font, with line height and ligatures. JetBrains Mono is built
   in. Text is drawn a little heavier than Ghostty's default, nearer iTerm2;
   **Thicker text** turns that off.
@@ -174,6 +175,7 @@ under `XDG_CONFIG_HOME`), a plain JSON file you can also edit by hand.
 | `background` | none | `"#rrggbb"` to replace the theme's background |
 | `opacity` | `1.0` | 0.3–1.0 |
 | `blur` | `false` | Blur what is behind the window when it is see-through |
+| `blurStrength` | `50` | 5–100: low keeps shapes behind recognisable, high frosts them |
 | `tabPlacement` | `"top"` | `"top"`, `"left"` or `"right"` |
 | `sidebarWidth` | `230` | 160–420 |
 | `sidebarCollapsed` | `false` | |

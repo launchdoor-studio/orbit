@@ -286,6 +286,12 @@ public final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuItemValidati
                        .map { ("\(Int(($0 * 100).rounded()))%", $0) },
                    keywords: "transparency transparent see-through window"),
             toggle("Blur Behind the Window", \.blur, keywords: "transparency", enabled: settings.opacity < 1),
+            settings.opacity < 1 && settings.blur
+                ? choice("Blur Strength", \.blurStrength,
+                         Set([10.0, 20, 30, 40, 50, 60, 70, 80, 100] + [settings.blurStrength]).sorted()
+                             .map { ("\(Int($0.rounded()))", $0) },
+                         keywords: "frosted glass radius transparency")
+                : nil,
             settings.background == nil ? nil :
                 PaletteItem(id: "setting.background", category: "Setting", title: "Use the Theme's Background",
                             detail: settings.background, keywords: "custom colour color",

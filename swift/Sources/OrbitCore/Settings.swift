@@ -25,6 +25,9 @@ public struct Settings: Codable, Equatable, Sendable {
     /// How opaque the window is, 0.3 to 1.0.
     public var opacity: Double = 1.0
     public var blur = false
+    /// How far the blur spreads, in points: low keeps shapes behind the
+    /// window recognisable, high smooths them into frosted glass.
+    public var blurStrength: Double = 50
     /// ctrl-v with an image on the clipboard types the path of a saved copy.
     public var pasteImages = true
     /// shift-enter sends ESC CR, which coding CLIs read as a newline.
@@ -57,6 +60,7 @@ public struct Settings: Codable, Equatable, Sendable {
     }
 
     public static let sidebarWidths: ClosedRange<Double> = 160...420
+    public static let blurStrengths: ClosedRange<Double> = 5...100
     /// The opacities the command palette offers.
     public static let opacityPresets: [Double] = [1.0, 0.95, 0.9, 0.85, 0.8, 0.75, 0.7, 0.6, 0.5, 0.4, 0.3]
 
@@ -93,6 +97,8 @@ public struct Settings: Codable, Equatable, Sendable {
         background = value(.background, defaults.background)
         opacity = value(.opacity, defaults.opacity)
         blur = value(.blur, defaults.blur)
+        blurStrength = min(max(value(.blurStrength, defaults.blurStrength), Self.blurStrengths.lowerBound),
+                           Self.blurStrengths.upperBound)
         pasteImages = value(.pasteImages, defaults.pasteImages)
         shiftEnterNewline = value(.shiftEnterNewline, defaults.shiftEnterNewline)
         copyOnSelect = value(.copyOnSelect, defaults.copyOnSelect)
@@ -144,7 +150,7 @@ public struct Settings: Codable, Equatable, Sendable {
         config.cursorShape = cursorShape
         config.background = background.flatMap { UInt32($0.dropFirst(), radix: 16) }
         config.opacity = opacity
-        config.blur = blur
+        config.blur = blur ? Int(blurStrength.rounded()) : 0
         config.shiftEnterNewline = shiftEnterNewline
         config.copyOnSelect = copyOnSelect
         return config

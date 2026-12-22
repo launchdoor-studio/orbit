@@ -93,6 +93,15 @@ private struct AppearancePane: View {
                 }
                 Toggle("Blur behind the window", isOn: settings.binding(\.blur))
                     .disabled(settings.current.opacity >= 1)
+                LabeledContent("Blur strength") {
+                    HStack {
+                        Slider(value: settings.binding(\.blurStrength), in: OrbitCore.Settings.blurStrengths, step: 5)
+                        Text("\(Int(settings.current.blurStrength.rounded()))")
+                            .monospacedDigit()
+                            .frame(width: 40, alignment: .trailing)
+                    }
+                }
+                .disabled(settings.current.opacity >= 1 || !settings.current.blur)
                 Toggle("Custom background colour", isOn: customBackground)
                 if settings.current.background != nil {
                     ColorPicker("Background", selection: backgroundColor, supportsOpacity: false)

@@ -36,7 +36,8 @@ public struct TerminalConfig: Sendable {
     /// Overrides the palette's background.
     public var background: UInt32?
     public var opacity: Double = 1.0
-    public var blur = false
+    /// The blur radius behind a see-through window; 0 is none.
+    public var blur = 0
     public var shiftEnterNewline = true
     public var copyOnSelect = true
     /// Run directly, without a shell. Nil runs the login shell.
@@ -64,7 +65,7 @@ public struct TerminalConfig: Sendable {
             "window-padding-y = 6",
             "window-padding-balance = true",
             "background-opacity = \(min(max(opacity, 0.3), 1))",
-            "background-blur = \(blur ? "true" : "false")",
+            "background-blur = \(blur > 0 ? String(min(blur, 255)) : "false")",
             "copy-on-select = \(copyOnSelect ? "clipboard" : "false")",
             // orbit asks before closing; the engine shouldn't ask again.
             "confirm-close-surface = false",
