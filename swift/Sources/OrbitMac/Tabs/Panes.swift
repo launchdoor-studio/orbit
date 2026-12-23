@@ -23,10 +23,13 @@ final class TerminalTab {
     var name: String? {
         didSet { onTitle(); onChange() }
     }
+    /// The id of the folder the tab is in.
+    var folder = ""
 
     /// Opens the panes of `layout`; nil if no terminal could start.
     init?(_ layout: TabLayout) {
         name = layout.name
+        folder = layout.folder ?? ""
         tree = layout.tree
         focused = layout.tree.pane(layout.session) != nil ? layout.session : layout.tree.sessions[0]
         for pane in tree.panes {
@@ -191,7 +194,7 @@ final class TerminalTab {
         }
         let pane = saved.pane(focused)
         return TabLayout(session: focused, workingDirectory: pane?.workingDirectory, title: pane?.title,
-                         panes: isSplit ? saved : nil, name: name)
+                         panes: isSplit ? saved : nil, name: name, folder: folder)
     }
 }
 

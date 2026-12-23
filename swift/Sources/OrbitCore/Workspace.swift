@@ -17,10 +17,50 @@ public struct WindowLayout: Codable, Equatable, Sendable {
     public var frame: Frame
     public var tabs: [TabLayout]
     public var selectedTab: Int
-    public init(frame: Frame, tabs: [TabLayout], selectedTab: Int) {
+    /// The window's folders, in order. Each tab names its folder; nil in a
+    /// workspace saved before folders, whose tabs all go in one.
+    public var folders: [FolderLayout]?
+    public init(frame: Frame, tabs: [TabLayout], selectedTab: Int, folders: [FolderLayout]? = nil) {
         self.frame = frame
         self.tabs = tabs
         self.selectedTab = selectedTab
+        self.folders = folders
+    }
+
+    /// The folders to open and the tabs to put in them: every tab gets a
+    /// folder that is listed, a folder without tabs is dropped, and a tab
+    /// that names no folder (or one that isn't listed) goes in the first.
+    public var resolved: (folders: [FolderLayout], tabs: [TabLayout]) {
+        var folders = folders ?? []
+        var tabs = tabs
+        let known = Set(folders.map(\.id))
+        for index in tabs.indices where !known.contains(tabs[index].folder ?? "") {
+            if folders.isEmpty { folders.append(FolderLayout(id: FolderLayout.newID(), name: FolderLayout.defaultName)) }
+            tabs[index].folder = folders[0].id
+        }
+        let used = Set(tabs.compactMap(\.folder))
+        return (folders.filter { used.contains($0.id) }, tabs)
+    }
+}
+
+/// A named group of a window's tabs, with a space of its own: the tab bar
+/// shows one folder's tabs at a time.
+public struct FolderLayout: Codable, Equatable, Sendable {
+    public var id: String
+    public var name: String
+    public init(id: String, name: String) {
+        self.id = id
+        self.name = name
+    }
+
+    public static let defaultName = "Default"
+    public static func newID() -> String { UUID().uuidString }
+
+    /// A name for a new folder that no other folder has: "Folder 2" and on.
+    public static func freshName(among names: [String]) -> String {
+        var number = names.count + 1
+        while names.contains("Folder \(number)") { number += 1 }
+        return "Folder \(number)"
     }
 }
 
@@ -33,8 +73,11 @@ public struct TabLayout: Codable, Equatable, Sendable {
     public var panes: PaneTree?
     /// A name you gave the tab, shown in place of its shell's title.
     public var name: String?
+    /// The id of the folder the tab is in.
+    public var folder: String?
     public init(session: String, workingDirectory: String?, title: String?, panes: PaneTree? = nil,
-                name: String? = nil) {
+                name: String? = nil, folder: String? = nil) {
+        self.folder = folder
         self.session = session
         self.workingDirectory = workingDirectory
         self.title = title

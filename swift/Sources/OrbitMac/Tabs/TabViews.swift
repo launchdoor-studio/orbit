@@ -12,6 +12,13 @@ final class TabStrip {
         var title: String
         /// What the shell calls it, shown faintly while you rename it.
         var automaticTitle = ""
+        /// The id of the folder it is in.
+        var folder = ""
+    }
+
+    struct Folder: Identifiable, Equatable {
+        let id: String
+        var name: String
     }
 
     var items: [Item] = []
@@ -27,6 +34,14 @@ final class TabStrip {
     var opacity: Double = 1
     /// The tab whose name is being edited.
     var renaming: String?
+    /// The window's folders, in order, and the one shown: the selected
+    /// tab's.
+    var folders: [Folder] = []
+    var currentFolder: String?
+    /// The folder whose name is being edited.
+    var renamingFolder: String?
+    /// The list of folders is open, under the folder button.
+    var showingFolders = false
 
     @ObservationIgnored var select: (String) -> Void = { _ in }
     @ObservationIgnored var close: (String) -> Void = { _ in }
@@ -38,7 +53,26 @@ final class TabStrip {
     /// Double-clicking a tab, or Rename Tab… in its menu.
     @ObservationIgnored var beginRenaming: (String) -> Void = { _ in }
 
+    @ObservationIgnored var selectFolder: (String) -> Void = { _ in }
+    /// A name, or nil for one to rename; and a tab to move into it, or nil
+    /// for a new tab.
+    @ObservationIgnored var newFolder: (String?, String?) -> Void = { _, _ in }
+    @ObservationIgnored var renameFolder: (String, String?) -> Void = { _, _ in }
+    @ObservationIgnored var beginRenamingFolder: (String) -> Void = { _ in }
+    @ObservationIgnored var closeFolder: (String) -> Void = { _ in }
+    /// A tab, and the folder to move it to.
+    @ObservationIgnored var moveToFolder: (String, String) -> Void = { _, _ in }
+    /// The list of folders closed: the terminal gets the keyboard back.
+    @ObservationIgnored var foldersClosed: () -> Void = {}
+
     var selectedTitle: String { items.first { $0.id == selected }?.title ?? "" }
+    func items(in folder: String) -> [Item] { items.filter { $0.folder == folder } }
+    /// The current folder's tabs: the ones the top bar shows.
+    var visibleItems: [Item] { currentFolder.map(items(in:)) ?? items }
+    var currentFolderName: String { folders.first { $0.id == currentFolder }?.name ?? "" }
+    /// The side list puts its tabs under folder headings once there is
+    /// more than one folder (or one is being renamed there).
+    var showsFolderHeadings: Bool { folders.count > 1 || renamingFolder != nil }
 }
 
 /// Colours for the tabs, from the terminal's theme.
@@ -212,6 +246,13 @@ private struct TabGestures: ViewModifier {
                 .contextMenu {
                     Button("New Tab") { strip.newTab() }
                     Button("Rename Tab…") { strip.beginRenaming(item.id) }
+                    Menu("Move to Folder") {
+                        ForEach(strip.folders.filter { $0.id != item.folder }) { folder in
+                            Button(folder.name) { strip.moveToFolder(item.id, folder.id) }
+                        }
+                        if strip.folders.count > 1 { Divider() }
+                        Button("New Folder") { strip.newFolder(nil, item.id) }
+                    }
                     Divider()
                     Button("Close Tab") { strip.close(item.id) }
                 }
@@ -289,7 +330,9 @@ struct TopTabBar: View {
     var body: some View {
         let look = TabLook(palette: strip.palette)
         HStack(spacing: 4) {
-            ForEach(strip.items) { item in
+            FolderButton(strip: strip, place: .topBar, look: look)
+            Rectangle().fill(look.text.opacity(0.12)).frame(width: 1, height: 14).padding(.horizontal, 3)
+            ForEach(strip.visibleItems) { item in
                 TabChip(item: item, strip: strip, vertical: false)
                     .transition(.scale(scale: 0.85).combined(with: .opacity))
             }
@@ -300,7 +343,7 @@ struct TopTabBar: View {
         .padding(.trailing, 8)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .background(look.chrome.opacity(strip.opacity))
-        .animation(reduceMotion ? nil : .spring(duration: 0.22), value: strip.items)
+        .animation(reduceMotion ? nil : .spring(duration: 0.22), value: strip.visibleItems)
     }
 }
 
@@ -317,6 +360,7 @@ struct SideTabList: View {
                 if strip.placement == .left { Spacer().frame(width: strip.trafficLightInset - 8) }
                 ChromeButton(symbol: "sidebar.\(strip.placement == .left ? "left" : "right")",
                              help: "Hide Tabs", look: look) { strip.toggleSidebar() }
+                FolderButton(strip: strip, place: .sideList, look: look)
                 Spacer(minLength: 0)
                 ChromeButton(symbol: "plus", help: "New Tab", look: look) { strip.newTab() }
             }
@@ -324,9 +368,19 @@ struct SideTabList: View {
             .frame(height: strip.barHeight)
             ScrollView(.vertical) {
                 VStack(spacing: 2) {
-                    ForEach(strip.items) { item in
-                        TabChip(item: item, strip: strip, vertical: true)
-                            .transition(.move(edge: .top).combined(with: .opacity))
+                    if strip.showsFolderHeadings {
+                        ForEach(strip.folders) { folder in
+                            FolderHeading(folder: folder, strip: strip, look: look)
+                            ForEach(strip.items(in: folder.id)) { item in
+                                TabChip(item: item, strip: strip, vertical: true)
+                                    .transition(.move(edge: .top).combined(with: .opacity))
+                            }
+                        }
+                    } else {
+                        ForEach(strip.items) { item in
+                            TabChip(item: item, strip: strip, vertical: true)
+                                .transition(.move(edge: .top).combined(with: .opacity))
+                        }
                     }
                 }
                 .padding(.horizontal, 8)
@@ -337,6 +391,7 @@ struct SideTabList: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(look.chrome.opacity(strip.opacity))
         .animation(reduceMotion ? nil : .spring(duration: 0.22), value: strip.items)
+        .animation(reduceMotion ? nil : .spring(duration: 0.22), value: strip.folders)
     }
 }
 
@@ -351,6 +406,10 @@ struct TerminalHeader: View {
         HStack(spacing: 6) {
             if showsToggle && strip.placement == .left {
                 ChromeButton(symbol: "sidebar.left", help: "Show Tabs", look: look) { strip.toggleSidebar() }
+            }
+            if showsToggle {
+                FolderButton(strip: strip, place: .header, look: look)
+                Rectangle().fill(look.text.opacity(0.12)).frame(width: 1, height: 14).padding(.horizontal, 3)
             }
             TabIcon(look: look, size: 13)
             if showsToggle, let item = strip.items.first(where: { $0.id == strip.selected }),

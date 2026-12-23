@@ -335,6 +335,7 @@ struct PaletteView: View {
 struct PaletteField: NSViewRepresentable {
     @Binding var text: String
     let placeholder: String
+    var fontSize: CGFloat = 16
     let onMove: (Int) -> Void
     let onReturn: () -> Void
     let onEscape: () -> Void
@@ -344,7 +345,7 @@ struct PaletteField: NSViewRepresentable {
         field.isBordered = false
         field.drawsBackground = false
         field.focusRingType = .none
-        field.font = .systemFont(ofSize: 16)
+        field.font = .systemFont(ofSize: fontSize)
         field.delegate = context.coordinator
         field.cell?.sendsActionOnEndEditing = false
         DispatchQueue.main.async { field.window?.makeFirstResponder(field) }
