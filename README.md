@@ -41,6 +41,19 @@ splits, settings, and a small background service that keeps your shells running.
 - Drag the sidebar's edge to resize it, and hide it with `⌃⌘S` when you want the
   whole width.
 
+**Folders**
+
+- A folder is a group of tabs with a space of its own: one per project, say.
+  The tab bar shows the current folder's tabs, and the folder button at its
+  start (`⌘⇧O`) lists every folder, with a search field and a New Folder
+  button. Type a name that no folder has and Return makes that folder.
+- In the sidebar, each folder's tabs sit under its name. Drop a tab on a folder's
+  name, or use **Move to Folder** in a tab's menu, to move it.
+- `⌘⇧N` makes a folder with a new tab in it, and `⌃⌘]` / `⌃⌘[` step through
+  folders. Double-click a folder's name in the sidebar to rename it.
+- A folder closes with its last tab, and `⌘Z` brings it back. Close Folder
+  closes all its tabs at once.
+
 **Panes**
 
 - Split side by side (`⌘D`) or top and bottom (`⌘⇧D`), to any depth.
@@ -55,7 +68,7 @@ splits, settings, and a small background service that keeps your shells running.
 
 - Every shell runs in a small background service, not in the window. Quit orbit,
   or let it crash, and the shells keep going. When you open orbit again, your
-  windows, tabs, splits and folders come back, with each shell where you left it
+  windows, folders, tabs and splits come back, with each shell where you left it
   and its recent output replayed.
 - Closing a pane, tab or window ends its shells. If a program is still running
   in one, orbit asks first and names it ("sleep is still running"). You can turn
@@ -127,6 +140,8 @@ any Mac without a warning.
 | --- | --- |
 | `⌘N` / `⌘T` | New window / new tab |
 | `⌘⇧I` | Rename the tab (or double-click it); an empty name goes back to the shell's title |
+| `⌘⇧O` / `⌘⇧N` | List the window's folders / new folder |
+| `⌃⌘]` / `⌃⌘[` | Next / previous folder |
 | `⌘W` | Close the pane, which closes the tab with its last pane |
 | `⌘⇧W` | Close the window |
 | `⌘Z` | Reopen what you just closed |

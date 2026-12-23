@@ -115,7 +115,8 @@ public final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuItemValidati
     }
 
     @discardableResult
-    private func makeWindow(frame: NSRect?, tabs: [TabLayout], selected: Int) -> TerminalWindowController? {
+    private func makeWindow(frame: NSRect?, tabs: [TabLayout], selected: Int,
+                            folders: [FolderLayout]? = nil) -> TerminalWindowController? {
         guard TerminalEngine.shared != nil else {
             // The engine failed to start; show the logo rather than nothing.
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 580),
@@ -138,6 +139,15 @@ public final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuItemValidati
                 }
             }
         }
+        controller.onFolderClosed = { [weak self, weak controller] folder, layouts in
+            self?.remember("Folder", sessions: layouts.flatMap(\.tree.sessions)) {
+                if let controller, controller.isOpen {
+                    controller.reopenFolder(folder, tabs: layouts)
+                } else {
+                    self?.makeWindow(frame: nil, tabs: layouts, selected: 0, folders: [folder])?.showWindow(nil)
+                }
+            }
+        }
         controller.onPaneClosed = { [weak self, weak controller] tabID, before, session in
             self?.remember("Pane", sessions: [session]) {
                 if controller?.reopenPane(session, in: tabID, as: before) == true { return }
@@ -150,16 +160,20 @@ public final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuItemValidati
             self?.remember("Window", sessions: sessions) {
                 let frame = layout.frame
                 self?.makeWindow(frame: NSRect(x: frame.x, y: frame.y, width: frame.width, height: frame.height),
-                                 tabs: layout.tabs, selected: layout.selectedTab)?.showWindow(nil)
+                                 tabs: layout.tabs, selected: layout.selectedTab, folders: layout.folders)?.showWindow(nil)
             }
         }
         controller.onClose = { [weak self] closed in
             self?.controllers.removeAll { $0 === closed }
             self?.scheduleSave()
         }
-        for tab in tabs { controller.addTab(tab, select: false, at: controller.tabs.count) }
+        // A layout saved before folders puts its tabs in one.
+        let resolved = WindowLayout(frame: Frame(x: 0, y: 0, width: 0, height: 0), tabs: tabs,
+                                    selectedTab: selected, folders: folders).resolved
+        controller.setFolders(resolved.folders)
+        for tab in resolved.tabs { controller.addTab(tab, select: false, at: controller.tabs.count) }
         guard !controller.tabs.isEmpty else { return nil }
-        controller.selectTab(at: selected)
+        controller.selectSavedTab(at: selected)
         controllers.append(controller)
         return controller
     }
@@ -205,10 +219,22 @@ public final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuItemValidati
     @objc func selectNumberedTab(_ sender: NSMenuItem) {
         guard let current else { return }
         // ⌘9 is always the last tab, as in browsers and iTerm2.
-        current.selectTab(at: sender.tag == 9 ? current.strip.items.count - 1 : sender.tag - 1)
+        current.selectTab(at: sender.tag == 9 ? current.strip.visibleItems.count - 1 : sender.tag - 1)
     }
 
     @objc func renameTab(_ sender: Any?) { current?.beginRenaming() }
+
+    // MARK: Folders
+
+    @objc func showFolders(_ sender: Any?) { current?.showFolders() }
+    @objc func newFolder(_ sender: Any?) {
+        guard let current else { return newWindow(sender) }
+        current.newFolder()
+    }
+    @objc func nextFolder(_ sender: Any?) { current?.selectFolder(offset: 1) }
+    @objc func previousFolder(_ sender: Any?) { current?.selectFolder(offset: -1) }
+    @objc func renameFolder(_ sender: Any?) { current?.beginRenamingFolder() }
+    @objc func closeFolder(_ sender: Any?) { current?.requestCloseFolder() }
 
     // MARK: Command palette
 
@@ -221,7 +247,10 @@ public final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuItemValidati
     private func paletteItems() -> [PaletteItem] {
         let settings = AppSettings.shared.current
         let split = current?.selectedTab?.isSplit ?? false
-        let manyTabs = (current?.strip.items.count ?? 0) > 1
+        let manyTabs = (current?.strip.visibleItems.count ?? 0) > 1
+        let folders = current?.strip.folders ?? []
+        let currentFolder = current?.strip.currentFolder
+        let selectedTabID = current?.strip.selected
         /// Sends an action down the responder chain, to the focused terminal.
         func send(_ action: Selector) -> () -> Void { { NSApp.sendAction(action, to: nil, from: nil) } }
         func command(_ category: String, _ title: String, _ shortcut: String?, keywords: String = "",
@@ -259,6 +288,36 @@ public final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuItemValidati
             closed.isEmpty ? nil : command("Tab", "Undo Close \(closed.last?.what ?? "")", "⌘Z", keywords: "reopen") {
                 [weak self] in self?.reopenClosed(nil)
             },
+            command("Folder", "Show Folders…", "⇧⌘O", keywords: "projects groups sessions switch") {
+                [weak self] in self?.showFolders(nil)
+            },
+            command("Folder", "New Folder", "⇧⌘N", keywords: "project group session") { [weak self] in self?.newFolder(nil) },
+            folders.count > 1
+                ? PaletteItem(id: "folder.switch", category: "Folder", title: "Switch to Folder",
+                              detail: folders.first { $0.id == currentFolder }?.name,
+                              keywords: "go open project group session",
+                              action: .choose(preview: false) { [weak self] in
+                                  folders.map { folder in
+                                      PaletteOption(title: folder.name, isCurrent: folder.id == currentFolder,
+                                                    apply: { self?.current?.selectFolder(folder.id) })
+                                  }
+                              })
+                : nil,
+            folders.count > 1 ? command("Folder", "Next Folder", "⌃⌘]") { [weak self] in self?.nextFolder(nil) } : nil,
+            folders.count > 1 ? command("Folder", "Previous Folder", "⌃⌘[") { [weak self] in self?.previousFolder(nil) } : nil,
+            command("Folder", "Rename Folder…", nil, keywords: "name title") { [weak self] in self?.renameFolder(nil) },
+            selectedTabID.map { tab in
+                PaletteItem(id: "folder.move", category: "Tab", title: "Move Tab to Folder",
+                            keywords: "folder project group",
+                            action: .choose(preview: false) { [weak self] in
+                                folders.filter { $0.id != currentFolder }.map { folder in
+                                    PaletteOption(title: folder.name, isCurrent: false,
+                                                  apply: { self?.current?.moveTab(tab, toFolder: folder.id) })
+                                } + [PaletteOption(title: "New Folder", isCurrent: false,
+                                                   apply: { self?.current?.newFolder(moving: tab) })]
+                            })
+            },
+            command("Folder", "Close Folder", nil, keywords: "project group") { [weak self] in self?.closeFolder(nil) },
             command("Pane", "Split Side by Side", "⌘D", keywords: "vertical") { [weak self] in self?.splitSideBySide(nil) },
             command("Pane", "Split Top and Bottom", "⇧⌘D", keywords: "horizontal") { [weak self] in self?.splitStacked(nil) },
             split ? command("Pane", "Next Pane", "⌘]") { [weak self] in self?.nextPane(nil) } : nil,
@@ -352,7 +411,11 @@ public final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuItemValidati
             item.title = settings.sidebarCollapsed ? "Show Tabs" : "Hide Tabs"
             return settings.tabPlacement != .top
         case #selector(nextTab(_:)), #selector(previousTab(_:)), #selector(selectNumberedTab(_:)):
-            return (current?.strip.items.count ?? 0) > 1
+            return (current?.strip.visibleItems.count ?? 0) > 1
+        case #selector(nextFolder(_:)), #selector(previousFolder(_:)):
+            return (current?.strip.folders.count ?? 0) > 1
+        case #selector(showFolders(_:)), #selector(renameFolder(_:)), #selector(closeFolder(_:)):
+            return current != nil
         case #selector(selectPaneInDirection(_:)), #selector(nextPane(_:)), #selector(previousPane(_:)),
              #selector(moveDivider(_:)), #selector(equalizePanes(_:)):
             return current?.selectedTab?.isSplit ?? false
@@ -435,7 +498,7 @@ public final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuItemValidati
         for layout in workspace.windows {
             let frame = layout.frame
             makeWindow(frame: NSRect(x: frame.x, y: frame.y, width: frame.width, height: frame.height),
-                       tabs: layout.tabs, selected: layout.selectedTab)?.showWindow(nil)
+                       tabs: layout.tabs, selected: layout.selectedTab, folders: layout.folders)?.showWindow(nil)
         }
         return !controllers.isEmpty
     }
@@ -476,6 +539,7 @@ public final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuItemValidati
         let file = NSMenu(title: "File")
         file.addItem(withTitle: "New Window", action: #selector(newWindow(_:)), keyEquivalent: "n")
         file.addItem(withTitle: "New Tab", action: #selector(newTab(_:)), keyEquivalent: "t")
+        file.addItem(withTitle: "New Folder", action: #selector(newFolder(_:)), keyEquivalent: "N")
         file.addItem(.separator())
         file.addItem(withTitle: "Close", action: #selector(closePane(_:)), keyEquivalent: "w")
         file.addItem(withTitle: "Close Tab", action: #selector(closeTab(_:)), keyEquivalent: "")
@@ -567,6 +631,14 @@ public final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuItemValidati
         controlShiftTab.isHidden = true
         controlShiftTab.allowsKeyEquivalentWhenHidden = true
         window.addItem(withTitle: "Rename Tab…", action: #selector(renameTab(_:)), keyEquivalent: "I")
+        window.addItem(.separator())
+        window.addItem(withTitle: "Show Folders…", action: #selector(showFolders(_:)), keyEquivalent: "O")
+        let nextFolder = window.addItem(withTitle: "Next Folder", action: #selector(nextFolder(_:)), keyEquivalent: "]")
+        nextFolder.keyEquivalentModifierMask = [.control, .command]
+        let previousFolder = window.addItem(withTitle: "Previous Folder", action: #selector(previousFolder(_:)), keyEquivalent: "[")
+        previousFolder.keyEquivalentModifierMask = [.control, .command]
+        window.addItem(withTitle: "Rename Folder…", action: #selector(renameFolder(_:)), keyEquivalent: "")
+        window.addItem(withTitle: "Close Folder", action: #selector(closeFolder(_:)), keyEquivalent: "")
         window.addItem(.separator())
         for number in 1...9 {
             let item = window.addItem(withTitle: number == 9 ? "Select Last Tab" : "Select Tab \(number)",
